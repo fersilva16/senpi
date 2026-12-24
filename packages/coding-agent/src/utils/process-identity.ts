@@ -200,7 +200,13 @@ export async function readProcessIdentity(
 	return new Promise((resolve) => {
 		const probeStart = Date.now();
 		const probeCaller = (new Error().stack ?? "").split("\n").slice(2).map((l) => /([\w.-]+\.ts):(\d+)/.exec(l)?.slice(1).join(":")).filter((l) => l !== undefined && !l.startsWith("process-identity")).slice(0, 1).join("") || "?";
-		const effectiveTimeoutMs = timeoutMs ?? (platform === "win32" ? 1_000 : POSIX_IDENTITY_READ_TIMEOUT_MS);
+		const effectiveTimeoutMs = platform === "win32" ? 20_000 : (timeoutMs ?? POSIX_IDENTITY_READ_TIMEOUT_MS);
+		let probeLag = 0;
+		let probeTick = Date.now();
+		const probeTimer = setInterval(() => {
+			probeLag = Math.max(probeLag, Date.now() - probeTick - 50);
+			probeTick = Date.now();
+		}, 50);
 		execFile(
 			command.executable,
 			command.args,
@@ -210,7 +216,8 @@ export async function readProcessIdentity(
 				env: { ...process.env, LC_ALL: "C", LANG: "C", TZ: timeZone },
 			},
 			(error, stdout) => {
-				logProbe("C:/probes.log", String(Date.now() - probeStart) + " " + (error ? (error.killed ? "timeout" : "error") : "ok") + " limit=" + String(effectiveTimeoutMs) + " by=" + probeCaller + "\n");
+				logProbe("C:/probes.log", String(Date.now() - probeStart) + " " + (error ? (error.killed ? "timeout" : "error") : "ok") + " limit=" + String(effectiveTimeoutMs) + " by=" + probeCaller + " lag=" + Math.max(probeLag, Date.now() - probeTick - 50) + " missing=" + (["SystemRoot", "PSModulePath", "PATHEXT", "TEMP", "USERPROFILE", "LOCALAPPDATA", "ProgramFiles", "COMSPEC", "windir"].filter((n) => process.env[n] === undefined).join("+") || "none") + " answer=" + JSON.stringify(String(stdout).trim().slice(0, 20)) + "\n");
+				clearInterval(probeTimer);
 				if (error) {
 					const code = "code" in error ? error.code : undefined;
 					// ps exits 1 for an unknown pid; on every platform a query that fails against a
