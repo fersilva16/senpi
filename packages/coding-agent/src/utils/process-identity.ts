@@ -1,3 +1,4 @@
+import { appendFileSync as logProbe } from "node:fs";
 import { execFile, execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
@@ -197,6 +198,7 @@ export async function readProcessIdentity(
 				// time but runs nothing, so it has no identity to match (senpi#4119).
 				{ executable: "ps", args: ["-o", "stat=,lstart=", "-p", String(pid)] };
 	return new Promise((resolve) => {
+		const probeStart = Date.now();
 		const effectiveTimeoutMs = timeoutMs ?? (platform === "win32" ? 1_000 : POSIX_IDENTITY_READ_TIMEOUT_MS);
 		execFile(
 			command.executable,
@@ -207,6 +209,7 @@ export async function readProcessIdentity(
 				env: { ...process.env, LC_ALL: "C", LANG: "C", TZ: timeZone },
 			},
 			(error, stdout) => {
+				logProbe("C:/probes.log", String(Date.now() - probeStart) + " " + (error ? (error.killed ? "timeout" : "error") : "ok") + "\n");
 				if (error) {
 					const code = "code" in error ? error.code : undefined;
 					// ps exits 1 for an unknown pid; on every platform a query that fails against a
