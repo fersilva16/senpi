@@ -1,38 +1,17 @@
 name: QA Windows process look-up times for 3070
-# One-off, do not merge: 50 rounds of the two host test files, with the time of every look-up written down.
+# One-off, do not merge: the same look-up under single changed conditions.
 on:
   push:
     branches: [qa/3070-limits]
 permissions:
   contents: read
 jobs:
-  probes:
-    name: Rounds (${{ matrix.part }}/5)
-    strategy:
-      fail-fast: false
-      max-parallel: 2
-      matrix:
-        part: [1]
+  conditions:
     runs-on: windows-latest
-    timeout-minutes: 75
+    timeout-minutes: 12
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          cache: npm
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: "1.5.0"
-      - run: npm ci --ignore-scripts
-      - run: npm run build
-      - name: Ten rounds
-        shell: bash
-        run: |
-          set +e +o pipefail; : > /c/probes.log; red=0; cd packages/coding-agent
-          for i in 1 2 3; do for t in test/rpc-host-ensure.test.ts test/rpc-host-lifecycle.test.ts; do
-            s=$SECONDS; timeout 400 node ../../node_modules/vitest/vitest.mjs run $t > o.txt 2>&1; c=$?
-            echo "ROUND $i $(basename $t .test.ts) exit $c $((SECONDS-s)) s $(sed 's/\x1b\[[0-9;]*m//g' o.txt | grep 'Tests ' | tail -1)"
-            [ $c = 0 ] || { red=$((red+1)); sed 's/\x1b\[[0-9;]*m//g' o.txt | grep -E 'FAIL |Error: ' | sort -u | head -8 | cut -c1-260 | sed 's/^/OUT /'; }
-          done; done
-          python ../../qa-sum3070.py; echo "RED FILES $red of 20"; exit 0
+      - run: node qa-probe.mjs
