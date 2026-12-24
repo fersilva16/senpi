@@ -1,2 +1,8 @@
-rows=[l.split() for l in open("C:/probes.log") if len(l.split())==2]; ok=sorted(int(a) for a,b in rows if b=="ok"); n=len(ok); q=lambda p: ok[min(n-1,int(n*p))] if n else None
-print("PROBES total",len(rows),"ok",n,"timeout",sum(b=="timeout" for a,b in rows),"error",sum(b=="error" for a,b in rows),"| ms median",q(.5),"p90",q(.9),"p99",q(.99),"max",ok[-1] if ok else None)
+import re, collections
+g=collections.defaultdict(list)
+for l in open("C:/probes.log"):
+    m=re.match(r"(\d+) (\w+) limit=(\S+) by=(\S+)",l)
+    if m: g[(m[3],m[4])].append((int(m[1]),m[2]))
+n=sum(map(len,g.values())); print("PROBES total",n,"timeout",sum(o=="timeout" for v in g.values() for _,o in v))
+for k,v in sorted(g.items(),key=lambda x:-len(x[1])):
+    ok=sorted(a for a,o in v if o=="ok"); to=sorted(a for a,o in v if o=="timeout"); print("PROBES limit",k[0],"by",k[1],"| ok",len(ok),"median",ok[len(ok)//2] if ok else None,"max",ok[-1] if ok else None,"| timeout",len(to),"at",(to[0],to[-1]) if to else None)

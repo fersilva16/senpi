@@ -2,7 +2,7 @@ name: QA Windows process look-up times for 3070
 # One-off, do not merge: 50 rounds of the two host test files, with the time of every look-up written down.
 on:
   push:
-    branches: [qa/3070-windows-probes]
+    branches: [qa/3070-limits]
 permissions:
   contents: read
 jobs:
@@ -12,7 +12,7 @@ jobs:
       fail-fast: false
       max-parallel: 2
       matrix:
-        part: [1, 2, 3, 4, 5]
+        part: [1]
     runs-on: windows-latest
     timeout-minutes: 75
     steps:
@@ -30,7 +30,7 @@ jobs:
         shell: bash
         run: |
           set +e +o pipefail; : > /c/probes.log; red=0; cd packages/coding-agent
-          for i in 1 2 3 4 5 6 7 8 9 10; do for t in test/rpc-host-ensure.test.ts test/rpc-host-lifecycle.test.ts; do
+          for i in 1 2 3; do for t in test/rpc-host-ensure.test.ts test/rpc-host-lifecycle.test.ts; do
             s=$SECONDS; timeout 400 node ../../node_modules/vitest/vitest.mjs run $t > o.txt 2>&1; c=$?
             echo "ROUND $i $(basename $t .test.ts) exit $c $((SECONDS-s)) s $(sed 's/\x1b\[[0-9;]*m//g' o.txt | grep 'Tests ' | tail -1)"
             [ $c = 0 ] || { red=$((red+1)); sed 's/\x1b\[[0-9;]*m//g' o.txt | grep -E 'FAIL |Error: ' | sort -u | head -8 | cut -c1-260 | sed 's/^/OUT /'; }
