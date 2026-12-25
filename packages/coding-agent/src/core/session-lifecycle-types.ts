@@ -168,6 +168,9 @@ export interface ObligationToken {
 	close(reason: "consumed" | "cancelled" | "passive"): void;
 }
 
+/** The event-bus channel (`pi.events`) that carries each {@link SessionLifecycleEvent} to extensions. */
+export const SESSION_LIFECYCLE_EVENT = "session_lifecycle";
+
 export interface SessionLifecycleEvent {
 	readonly type: "session_lifecycle";
 	readonly sessionId: string;

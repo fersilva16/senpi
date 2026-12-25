@@ -10,7 +10,7 @@
 
 import type { PromptSizeReport } from "../prompt-size-report.ts";
 import type { InputOrigin } from "../input-origin.ts";
-import type { LifecycleApi } from "../session-lifecycle-types.ts";
+import type { LifecycleApi, SessionLifecycle } from "../session-lifecycle-types.ts";
 import type { UploadRedaction, UploadRedactionOptions } from "../share/upload-redaction.ts";
 import type { ContextEvent } from "./context-event.ts";
 import type { ExtensionRpcRequestHandler } from "./rpc-context.ts";
@@ -655,6 +655,11 @@ export interface ExtensionContext {
 	shutdown(): void;
 	/** Get current context usage for the active model. */
 	getContextUsage(): ContextUsage | undefined;
+	/**
+	 * What the session is doing now: running, waiting and on what, done, failed. Each change of it is sent on
+	 * `pi.events` as `session_lifecycle`. Optional for contexts built outside a session runner.
+	 */
+	getLifecycle?(): SessionLifecycle | undefined;
 	/** Get resolved compaction settings from global/project/user overrides. */
 	getCompactionSettings(): CompactionPreparation["settings"];
 	/** Session-selected usable summarization model; throws when every authenticated account is spent. */
@@ -3836,6 +3841,7 @@ export interface ExtensionContextActions {
 	checkReloadVeto?: () => Promise<ReloadVetoDecision>;
 	shutdown: () => void;
 	getContextUsage: () => ContextUsage | undefined;
+	getLifecycle?: () => SessionLifecycle | undefined;
 	getCompactionSettings: () => CompactionPreparation["settings"];
 	getCompactionModel?: () => Model<Api> | undefined;
 	getPromptCacheSafeWaitSeconds?: () => number | undefined;
