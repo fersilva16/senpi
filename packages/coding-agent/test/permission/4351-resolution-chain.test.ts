@@ -120,6 +120,24 @@ describe("4351 resolution-chain review fold", () => {
 		await expect(fence(input, service)).rejects.toMatchObject({ _tag: "PermissionDeniedError" });
 	});
 
+	it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+		"decides a path under an unreadable directory as written",
+		() => {
+			const locked = join(root, "locked");
+			mkdirSync(locked);
+			chmodSync(locked, 0o000);
+			try {
+				const request = external(join(locked, "inner", "x"));
+				const allowing = new PermissionService([rule("*", "allow")], []);
+				expect(allowing.dispatchDecision(request.permission, request.patterns, request).action).toBe("allow");
+				const denying = new PermissionService([rule("*", "allow"), rule(`${locked}/*`, "deny")], []);
+				expect(denying.dispatchDecision(request.permission, request.patterns, request).action).toBe("deny");
+			} finally {
+				chmodSync(locked, 0o700);
+			}
+		},
+	);
+
 	it.each([
 		["loop", 2],
 		["hop-limit", 41],
