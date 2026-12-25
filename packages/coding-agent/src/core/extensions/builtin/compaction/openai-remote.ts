@@ -131,6 +131,7 @@ type OpenAiRemoteCompactionContext = {
 		getSessionId(): string;
 	};
 	prepareProviderRequest?(messages: AgentMessage[]): Promise<ProviderRequestPreparation>;
+	getSummaryInstructions?(customInstructions?: string): Promise<string | undefined>;
 };
 
 type OpenAiRemoteCompactionEvent =
@@ -582,6 +583,18 @@ export async function runOpenAiRemoteCompaction(
 			requestId: event.requestId,
 			modelId: model?.id,
 			reason: event.reason === "branch" ? "branch-compaction" : "not-openai-responses",
+		});
+		return undefined;
+	}
+	// The provider writes this summary by its own rules, so it cannot follow an extension's instructions.
+	if ((await ctx.getSummaryInstructions?.(event.customInstructions)) !== undefined) {
+		emit?.({
+			version: 1,
+			action: "remote_fallback",
+			route: "builtin.compaction.openai_remote",
+			requestId: event.requestId,
+			modelId: model.id,
+			reason: "extension-instructions",
 		});
 		return undefined;
 	}

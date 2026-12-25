@@ -384,6 +384,8 @@ user sends another prompt ◄─────────────────
 
 /compact or auto-compaction
   ├─► session_before_compact (can cancel or customize)
+  ├─► session_before_summary (can replace the instructions of the summary request)
+  ├─► session_summary (can change the summary before it is saved)
   ├─► session_compact (success)
   └─► session_compact_failed (failure or abort)
 
@@ -638,6 +640,23 @@ pi.on("session_before_reload", () => {
 ```
 
 Use this to protect state a reload would destroy — for example running background children owned by the extension runtime. Keep handlers fast and side-effect free; hosts may consult the veto more than once per reload attempt.
+
+#### session_before_summary / session_summary
+
+Fired around the one model request that writes a compaction's summary, on every route: `/compact`, automatic, or prepared ahead of time. Use them to say what the summary holds without a second request.
+
+```typescript
+pi.on("session_before_summary", async (event, ctx) => {
+  // event.customInstructions - what the requester added; it is left out when you return instructions
+  return { instructions: "List the open parcels, one per line." };
+});
+
+pi.on("session_summary", async (event, ctx) => {
+  return { summary: `${event.summary}\n\nFull log: ${ctx.sessionManager.getSessionFile()}` };
+});
+```
+
+The request still carries the conversation and the previous summary, with the usual retries. When it fails, the usual fallback applies, and `session_summary` sees that text too.
 
 #### session_before_compact / session_compact / session_compact_failed
 

@@ -746,6 +746,8 @@ export interface ExtensionContext {
 	 * base context for compatibility with hand-built contexts; the senpi runner always binds it.
 	 */
 	getSystemPromptStablePrefix?(): string | undefined;
+	/** The instructions that extensions give a compaction summary request (`session_before_summary`), if any. */
+	getSummaryInstructions?(customInstructions?: string): Promise<string | undefined>;
 	/**
 	 * Get the current base system-prompt construction options, including any
 	 * user overrides (`customPrompt` from --system-prompt, `appendSystemPrompt`
@@ -1513,6 +1515,25 @@ export interface SessionBeforeCompactEvent {
 }
 
 /**
+ * Fired before the model is asked for a compaction summary, on every route: manual, automatic, or ahead of time.
+ * Handlers may replace the instructions of that one request.
+ */
+export interface SessionBeforeSummaryEvent {
+	type: "session_before_summary";
+	/** What the requester added, such as the text after `/compact`. */
+	customInstructions?: string;
+}
+
+/**
+ * Fired with the summary of a compaction before it is saved, whoever wrote it. Each handler sees the text the one
+ * before it left.
+ */
+export interface SessionSummaryEvent {
+	type: "session_summary";
+	summary: string;
+}
+
+/**
  * Fired after context compaction, including rejections. Discriminated on
  * `accepted` so extension handlers get correct narrowing: only accepted events
  * carry a `compactionEntry`; rejected events carry the `rejectionCause`. Prior
@@ -1673,6 +1694,8 @@ export type SessionEvent =
 	| SessionBeforeForkEvent
 	| SessionBeforeReloadEvent
 	| SessionBeforeCompactEvent
+	| SessionBeforeSummaryEvent
+	| SessionSummaryEvent
 	| SessionCompactEvent
 	| SessionCompactFailedEvent
 	| SessionShutdownEvent
@@ -2511,6 +2534,19 @@ export interface SessionBeforeCompactResult {
 	reason?: string;
 }
 
+export interface SessionBeforeSummaryResult {
+	/**
+	 * Takes the place of the built-in summary instructions and of `customInstructions`. The request still carries the
+	 * conversation, and the previous summary before these. Summaries that a provider writes on its own side are skipped.
+	 */
+	instructions?: string;
+}
+
+export interface SessionSummaryResult {
+	/** The text to save in place of the event's. */
+	summary?: string;
+}
+
 export interface SessionBeforeTreeResult {
 	cancel?: boolean;
 	summary?: {
@@ -2730,6 +2766,16 @@ export interface ExtensionAPI {
 	on(
 		event: "session_before_compact",
 		handler: ExtensionHandler<SessionBeforeCompactEvent, SessionBeforeCompactResult>,
+		options?: HandlerRegistrationOptions,
+	): () => void;
+	on(
+		event: "session_before_summary",
+		handler: ExtensionHandler<SessionBeforeSummaryEvent, SessionBeforeSummaryResult>,
+		options?: HandlerRegistrationOptions,
+	): () => void;
+	on(
+		event: "session_summary",
+		handler: ExtensionHandler<SessionSummaryEvent, SessionSummaryResult>,
 		options?: HandlerRegistrationOptions,
 	): () => void;
 	on(
@@ -3877,6 +3923,7 @@ export interface ExtensionContextActions {
 	applyCompaction: (precomputed: CompactionResult, options: ApplyCompactionOptions) => Promise<ApplyCompactionResult>;
 	getSystemPrompt: () => string;
 	getSystemPromptStablePrefix?: () => string | undefined;
+	getSummaryInstructions?: (customInstructions?: string) => Promise<string | undefined>;
 	getLoadedHookSources: () => LoadedHookSources;
 	getSystemPromptOptions?: () => BuildSystemPromptOptions;
 	getPromptCachePrefixRequest?: (options?: PromptCachePrefixRequestOptions) => Promise<PromptCachePrefixResult>;

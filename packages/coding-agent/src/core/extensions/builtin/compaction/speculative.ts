@@ -87,6 +87,7 @@ export interface SpeculativeCompactionContext {
 	getMessageRevision(): number;
 	getSystemPrompt?(): string;
 	getSystemPromptStablePrefix?(): string | undefined;
+	getSummaryInstructions?(customInstructions?: string): Promise<string | undefined>;
 	prepareProviderRequest?(messages: AgentMessage[]): Promise<ProviderRequestPreparation>;
 	isIdle?(): boolean;
 	applyCompaction(
@@ -308,7 +309,12 @@ export async function runExtensionCompaction(
 		? { ...selectedSnapshot, model: { ...selectedModel, baseUrl: auth.baseUrl } }
 		: selectedSnapshot;
 
+	const instructions =
+		requestSnapshot.promptVariant === "branch"
+			? undefined
+			: await context.getSummaryInstructions?.(requestSnapshot.customInstructions);
 	const prompt = buildPrompt({
+		instructions,
 		variant: requestSnapshot.promptVariant,
 		previousSummary: requestSnapshot.preparation.previousSummary,
 		taskIntent: resolveInheritedTaskIntent(requestSnapshot.branchEntries ?? []),
