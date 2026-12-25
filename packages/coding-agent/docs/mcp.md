@@ -28,6 +28,10 @@ catalog costs almost nothing until the model actually needs it.
 4. Use it: small catalogs register directly; big ones surface through
    `tool_search` (see [Exposure tiers](#exposure-tiers)).
 
+A program that starts senpi, such as a wrapper, can name more files of this shape in
+`SENPI_MCP_CONFIG`, separated as in `PATH`. Your own `mcp.json` wins over them, and the
+manager shows their servers as read-only.
+
 ## Interactive manager
 
 `/mcp` lists servers with their connection state, tool and available resource

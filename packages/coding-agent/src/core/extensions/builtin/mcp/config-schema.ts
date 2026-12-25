@@ -107,7 +107,7 @@ export type McpServerConfig = Omit<McpServerDeclaredConfig, "args" | "env" | "he
 export type McpServerDeclaration = Static<typeof ServerSchema>;
 export type McpSettings = Required<Pick<Static<typeof SettingsSchema>, "toolPrefix">> &
 	Omit<Static<typeof SettingsSchema>, "toolPrefix">;
-export type McpServerSource = "global" | "claude" | "project" | "skill" | "extension";
+export type McpServerSource = "launcher" | "global" | "claude" | "project" | "skill" | "extension";
 export type McpServerState = "enabled" | "disabled" | "untrusted";
 
 export interface ResolvedMcpServer {
