@@ -499,8 +499,16 @@ describe("config reload builtin extension", () => {
 		await Promise.resolve();
 		await Promise.resolve();
 
-		expect(reload).toHaveBeenCalledTimes(1);
+		expect(reload).not.toHaveBeenCalled();
 		expect(watches.activeListenerCount(promptsDirectory)).toBe(1);
+
+		writeFileSync(join(promptsDirectory, "review.md"), "Review the diff.");
+		watches.emit(promptsDirectory, "review.md");
+		await vi.advanceTimersByTimeAsync(200);
+		await Promise.resolve();
+		await Promise.resolve();
+
+		expect(reload).toHaveBeenCalledTimes(1);
 	});
 
 	it("keeps the existing builtin prompts directory change flow unchanged", async () => {
