@@ -67,12 +67,9 @@ async function openEndpoint(
 	cleanups: Cleanup[],
 ): Promise<ActiveControlEndpoint> {
 	const { session, agentDir, surface } = context;
-	// The writer stamp's `ps` lookup is a process constant: started here, it overlaps the header write
-	// and the bind instead of running inside the registry lock.
+	// The writer stamp's `ps` lookup is a process constant: started here, it overlaps the bind
+	// instead of running inside the registry lock.
 	void thisProcessStartTime();
-	// Bound while the header is written, awaited before the endpoint is registered.
-	const headerDurable = session.sessionManager.persistHeaderNow();
-	headerDurable.catch(() => undefined);
 	const instanceId = randomUUID();
 	const socket = await resolveTuiSocket(agentDir, instanceId);
 	cleanups.push(
@@ -123,7 +120,6 @@ async function openEndpoint(
 		listenerError: (error) => surface.notice(`control endpoint listener failed: ${error.message}`),
 	});
 	cleanups.push(() => server.close());
-	await headerDurable;
 	const entry = await registerTuiEndpoint({ agentDir, socket, instanceId });
 	cleanups.push(() => unregisterTuiEndpoint(entry));
 	const inbox = await watchInbox(

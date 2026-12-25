@@ -208,7 +208,7 @@ describe.skipIf(process.platform === "win32")("senpi#3246 a control endpoint aft
 			drains: [2],
 			notices: [],
 			tracked: true,
-			sessionFileKept: true,
+			sessionFileKept: false,
 		});
 	});
 

@@ -160,19 +160,21 @@ describe("control endpoint lifecycle", () => {
 			const harness = await ownedHarness();
 			const fixture = await startEndpoint({ harness, isSessionReferenced: () => referenced });
 			const file = harness.sessionManager.getSessionFile() ?? "";
+			expect(existsSync(file)).toBe(false);
+			await harness.sessionManager.persistHeaderNow();
 			expect(readFileSync(file, "utf8").trim().split("\n")).toHaveLength(1);
 			await fixture.endpoint.dispose();
 			expect(existsSync(file)).toBe(referenced);
 		}
 	});
 
-	it("keeps the file after a delivery was applied, even when unreferenced", async () => {
+	it("leaves no file for a delivery that no message followed", async () => {
 		const harness = await ownedHarness();
 		harness.setResponses([]);
 		const fixture = await startEndpoint({ harness, isSessionReferenced: () => false });
 		harness.sessionManager.appendCustomMessageEntry("session_control_delivery", "m1", true, { delivery_id: "d1" });
 		await fixture.endpoint.dispose();
-		expect(readFileSync(harness.sessionManager.getSessionFile() ?? "", "utf8")).toContain('"delivery_id":"d1"');
+		expect(existsSync(harness.sessionManager.getSessionFile() ?? "")).toBe(false);
 	});
 
 	it("falls back to a private short root when the agent directory is too deep for sun_path", async () => {
