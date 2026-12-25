@@ -105,6 +105,10 @@ import type {
 	MessageEndEventResult,
 	MessageRenderer,
 	ModelSelectEvent,
+	SessionBeforeSummaryEvent,
+	SessionBeforeSummaryResult,
+	SessionSummaryEvent,
+	SessionSummaryResult,
 	ModelSelectEventResult,
 	OffloadOptions,
 	ProjectTrustContext,
@@ -315,6 +319,8 @@ function sharedPrefixLength(before: string, after: string): number {
  */
 type RunnerEmitEvent = Exclude<
 	ExtensionEvent,
+	| SessionBeforeSummaryEvent
+	| SessionSummaryEvent
 	| ToolCallEvent
 	| ProjectTrustEvent
 	| ToolResultEvent
@@ -711,6 +717,7 @@ export class ExtensionRunner {
 	});
 	private getSystemPromptFn: () => string = () => "";
 	private getSystemPromptStablePrefixFn: () => string | undefined = () => undefined;
+	private getSummaryInstructionsFn: ExtensionContextActions["getSummaryInstructions"];
 	private loopHookCallFn: (() => LoopHookCallFacts | undefined) | undefined;
 	private getLoadedHookSourcesFn: ExtensionContextActions["getLoadedHookSources"] = () => ({
 		agentDir: "",
@@ -918,6 +925,7 @@ export class ExtensionRunner {
 		this.applyCompactionFn = contextActions.applyCompaction;
 		this.getSystemPromptFn = contextActions.getSystemPrompt;
 		this.getSystemPromptStablePrefixFn = contextActions.getSystemPromptStablePrefix ?? (() => undefined);
+		this.getSummaryInstructionsFn = contextActions.getSummaryInstructions;
 		this.getLoadedHookSourcesFn = contextActions.getLoadedHookSources;
 		if (contextActions.getAgentDir) this.getAgentDirFn = contextActions.getAgentDir;
 		this.getSystemPromptOptionsFn = contextActions.getSystemPromptOptions ?? (() => ({ cwd: this.cwd }));
@@ -1977,6 +1985,10 @@ export class ExtensionRunner {
 				runner.assertActive();
 				return runner.getSystemPromptStablePrefixFn();
 			},
+			get getSummaryInstructions() {
+				runner.assertActive();
+				return runner.getSummaryInstructionsFn;
+			},
 			getSystemPromptOptions: () => {
 				runner.assertActive();
 				return runner.getSystemPromptOptionsFn();
@@ -2365,6 +2377,50 @@ export class ExtensionRunner {
 		}
 
 		return result as RunnerEmitResult<TEvent>;
+	}
+
+	/** The instructions the last handler that has any gives a summary request. */
+	async emitSessionBeforeSummary(customInstructions?: string): Promise<string | undefined> {
+		let instructions: string | undefined;
+		await this.askEach<SessionBeforeSummaryResult>(
+			() => ({ type: "session_before_summary", customInstructions }),
+			(result) => {
+				instructions = result.instructions?.trim() || instructions;
+			},
+		);
+		return instructions;
+	}
+
+	/** The summary to save, after each handler had its turn with it. */
+	async emitSessionSummary(summary: string): Promise<string> {
+		let current = summary;
+		await this.askEach<SessionSummaryResult>(
+			() => ({ type: "session_summary", summary: current }),
+			(result) => {
+				current = result.summary ?? current;
+			},
+		);
+		return current;
+	}
+
+	/** Asks each handler of a summary event in turn. One that fails is reported, and leaves things as they were. */
+	private async askEach<Result>(
+		event: () => SessionBeforeSummaryEvent | SessionSummaryEvent,
+		take: (result: Result) => void,
+	): Promise<void> {
+		const { type } = event();
+		if (this.dropsLoopEvent(type)) return;
+		for (const { ext, handlers } of snapshotEventHandlers(this.extensions, type)) {
+			for (const handler of handlers) {
+				try {
+					const result = await handler(event(), this.createContext(ext.path));
+					if (result) take(result as Result);
+				} catch (err) {
+					const error = err instanceof Error ? err : new Error(String(err));
+					this.emitError({ extensionPath: ext.path, event: type, error: error.message, stack: error.stack });
+				}
+			}
+		}
 	}
 
 	async emitModelSelect(event: ModelSelectEvent): Promise<ModelSelectEventResult | undefined> {

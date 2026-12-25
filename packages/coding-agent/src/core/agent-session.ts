@@ -10870,6 +10870,9 @@ export class AgentSession {
 				}
 			}
 
+			const summary = await this._extensionRunner.emitSessionSummary(compactionResult.summary);
+			if (summary !== compactionResult.summary) compactionResult = { ...compactionResult, summary };
+
 			if (signal.aborted) {
 				throw new CompactionCancelledError();
 			}
@@ -12602,6 +12605,7 @@ export class AgentSession {
 				applyCompaction: (precomputed, options) => this.applyCompaction(precomputed, options),
 				getSystemPrompt: () => this.systemPrompt,
 				getSystemPromptStablePrefix: () => this.systemPromptStablePrefix,
+				getSummaryInstructions: (custom) => this._extensionRunner.emitSessionBeforeSummary(custom),
 				getLoadedHookSources: () =>
 					this._resourceLoader.getLoadedHookSources?.() ?? {
 						agentDir: this._cwd,

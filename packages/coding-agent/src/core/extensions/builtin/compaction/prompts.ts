@@ -6,6 +6,8 @@ export type BuildMergedCompactionPromptOptions = {
 	taskIntent?: string;
 	promptFamily?: "claude" | "gpt";
 	customInstructions?: string;
+	/** Instructions that an extension gave, in place of the ones here and of `customInstructions`. */
+	instructions?: string;
 };
 
 const TASK_INTENT_ACQUISITION_CLAUDE = `PASS 1 - Internal task-intent extraction
@@ -220,6 +222,11 @@ The structured output portion MUST be wrapped as \`<summary>...</summary>\` XML.
 IMPORTANT: Respond with ONLY the <summary>...</summary> block as your text output.`;
 
 export function buildPrompt(options: BuildMergedCompactionPromptOptions): { system: string; user: string } {
+	if (options.instructions) {
+		const previous = options.previousSummary?.trim();
+		const before = previous && `<previous-summary>\n${sanitizePreviousSummary(previous)}\n</previous-summary>\n\n`;
+		return { system: MERGED_COMPACTION_PROMPT_SYSTEM, user: `${before ?? ""}${options.instructions}` };
+	}
 	const user = buildUserPrompt(options);
 	return { system: MERGED_COMPACTION_PROMPT_SYSTEM, user: appendCustomInstructions(user, options.customInstructions) };
 }
