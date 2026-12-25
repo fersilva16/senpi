@@ -5,7 +5,7 @@ import type { MonitorAwareGoalContinuation } from "./monitor-continuation.ts";
 import { providerRetryAt } from "./provider-retry.ts";
 import { publishGoalContinuationEvent } from "./rpc-wait-surface.ts";
 import { openTodoTaskContents } from "./todo-gate.ts";
-import { calledAskUser, endsWithQuestion, type TodoOwedOutcome } from "./todo-owed-backstop.ts";
+import { endsWithQuestion, type TodoOwedOutcome } from "./todo-owed-backstop.ts";
 import {
 	classifyTurnEnd,
 	evaluateTurnEndLiveness,
@@ -63,7 +63,8 @@ export function collectTurnEndLivenessInput(
 	if (ctx.hasPendingMessages()) {
 		expectations.push(personInputQueued(ctx) ? { kind: "user-input-queued" } : { kind: "pending-messages" });
 	}
-	if (calledAskUser(event.messages) || endsWithQuestion(lastAssistantText(event.messages))) {
+	// An open ask_user_question already counts on its own; a call that was answered or timed out waits on nobody.
+	if (endsWithQuestion(lastAssistantText(event.messages))) {
 		expectations.push({ kind: "question-to-user" });
 	}
 	return {
