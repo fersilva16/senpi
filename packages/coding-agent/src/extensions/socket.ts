@@ -44,6 +44,8 @@ type ToProgram =
 	| { type: "command"; id: number; name: string; args: string }
 	| { type: "complete"; id: number; name: string; prefix: string }
 	| { type: "cancel"; id: number }
+	| { type: "signal"; name: string }
+	| { type: "exit"; code: number }
 	| Answer;
 
 /** The answer to a request of the other side, by the id that side gave it. */
@@ -63,6 +65,11 @@ type Register = {
 	tools?: (Json & { name: string })[];
 	commands?: (Json & { name: string; completes?: boolean })[];
 	flags?: { name: string; description?: string; type: "boolean" | "string"; default?: boolean | string }[];
+	/**
+	 * Also say how the process ends, while the session lasts: `signal` as one that stops it arrives, before the
+	 * `session_shutdown` it causes, and `exit` with its code when it ends without one.
+	 */
+	ending?: boolean;
 };
 
 /** What the program writes. */
@@ -233,6 +240,15 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 		}
 		for (const { name, ...options } of what.flags ?? [])
 			pi.registerFlag(name, options as Parameters<ExtensionAPI["registerFlag"]>[1]);
+		if (what.ending) {
+			const listen = (name: string, line: (code: number) => ToProgram) => {
+				const listener = (code: number) => void (link && send(link, line(code)));
+				process.on(name, listener);
+				undo.push(() => process.off(name, listener));
+			};
+			for (const name of ["SIGTERM", "SIGHUP"]) listen(name, () => ({ type: "signal", name }));
+			listen("exit", (code) => ({ type: "exit", code }));
+		}
 		// Last, so the program's own handler of this event has its answer first.
 		undo.push(on("session_shutdown", close));
 		if (started !== undefined)
@@ -242,6 +258,8 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 
 	const close = () => {
 		closing = true;
+		for (const off of undo) off();
+		undo = [];
 		clearTimeout(away);
 		current?.end();
 	};

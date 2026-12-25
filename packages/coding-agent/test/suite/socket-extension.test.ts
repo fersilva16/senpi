@@ -260,6 +260,25 @@ describe("socket extension", () => {
 		expect(process.env.EXTENSION_SET).toBe("yes");
 	});
 
+	it("says how the process ends while the session lasts, and leaves no listener behind", async () => {
+		const names = ["SIGTERM", "SIGHUP", "exit"];
+		const before = names.map((name) => process.listeners(name as "exit"));
+		const heard: Line[] = [];
+		await program({ ending: true }, (line) => void heard.push(line));
+		const harness = await harnessOf();
+		const added = names.map((name, i) => process.listeners(name as "exit").filter((l) => !before[i]?.includes(l)));
+		for (const [i, listeners] of added.entries()) for (const listener of listeners) listener(i);
+
+		await vi.waitFor(() => expect(heard).toHaveLength(3));
+		expect(heard).toEqual([
+			{ type: "signal", name: "SIGTERM" },
+			{ type: "signal", name: "SIGHUP" },
+			{ type: "exit", code: 2 },
+		]);
+		await harness.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+		expect(names.map((name) => process.listeners(name as "exit"))).toEqual(before);
+	});
+
 	describe("a program that hangs or dies", () => {
 		const hello = async (harness: Harness) => {
 			harness.setResponses([fauxAssistantMessage("done")]);
@@ -379,6 +398,44 @@ describe("socket extension", () => {
 			expect(await hello(harness)).toEqual(["hello two", "done"]);
 			expect(heard).toEqual(["one session_start", "two session_start", "two input"]);
 			expect(harness.notices).toEqual([]);
+		});
+
+		it("restarts with the same tools: the request's tools, their order and the prompt stay as they were", async () => {
+			const tool = (name: string) => ({
+				name,
+				label: name,
+				description: `The ${name}`,
+				promptSnippet: `${name}: a tool`,
+				promptGuidelines: [`Use ${name} well.`],
+				parameters: { type: "object", properties: {} },
+			});
+			const same = { events: [{ name: "session_start" }], tools: [tool("one"), tool("two")] };
+			const heard: string[] = [];
+			const first = await program(same);
+			const harness = await harnessOf();
+			const prefix = () =>
+				JSON.stringify([
+					harness.session.agent.state.tools.map(({ name, description, parameters }) => [
+						name,
+						description,
+						parameters,
+					]),
+					harness.session.agent.state.systemPrompt,
+				]);
+			const before = prefix();
+			expect(before).toContain("Use two well.");
+
+			await first.stop();
+			await program(same, (line) => void heard.push(line.type), first.path);
+			await vi.waitFor(() => expect(heard).toEqual(["event"]));
+			harness.setResponses([
+				fauxAssistantMessage(fauxToolCall("two", {}), { stopReason: "toolUse" }),
+				fauxAssistantMessage("done"),
+			]);
+			await harness.session.prompt("go");
+
+			expect(heard).toEqual(["event", "tool"]);
+			expect(prefix()).toBe(before);
 		});
 
 		it("speaks another protocol: it is refused and the session goes on", async () => {
