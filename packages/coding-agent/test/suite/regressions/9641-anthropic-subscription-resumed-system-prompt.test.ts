@@ -49,7 +49,9 @@ describe.runIf(claudeCodeExecutable !== undefined)("a resumed Claude Code sessio
 
 		const changed = await turn("U2", NEW);
 
-		expect(changed.continuity).toEqual([expect.objectContaining({ kind: "fork", reason: "system_prompt_changed" })]);
+		// A new transcript, whose record is current. In `preset-append` mode senpi keeps no record, so it resumes.
+		const kind = mode === "full" ? "flatten" : "fork";
+		expect(changed.continuity).toEqual([expect.objectContaining({ kind, reason: "system_prompt_changed" })]);
 		expect(instructions(changed.request.system)).toEqual([NEW]);
 		expect(instructions(changed.request.tools)).toEqual([NEW]);
 		expect(userTexts(changed.request)).toEqual(expect.arrayContaining(["U1", "U2"]));

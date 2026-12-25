@@ -25,6 +25,7 @@ const REBUILD_LABELS: Readonly<Record<string, string>> = {
 	tainted_fork: "Session context rebuilt after tree navigation",
 	cross_root_unsupported: "Session context rebuilt for another account's config directory",
 	toolset_changed: "Session context rebuilt after a tool's definition changed",
+	system_prompt_changed: "Session context rebuilt after the system prompt changed",
 };
 
 const RESUME_FALLBACK_LABEL = "Session continuity lost - resume failed, resent the full conversation";

@@ -90,6 +90,7 @@ const EXPECTED_REBUILD_REASONS: ReadonlySet<ContinuityReason> = new Set<Continui
 	"tainted_fork",
 	"cross_root_unsupported",
 	"toolset_changed",
+	"system_prompt_changed",
 ]);
 
 export type ContinuityObservabilityBoundary = {

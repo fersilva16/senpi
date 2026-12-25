@@ -38,6 +38,7 @@ import {
 	givesEveryRecordedText,
 	newPromptRecord,
 	nextPromptRecord,
+	recordRestartReason,
 } from "./session-prompt-record.ts";
 import { bindingFromEntry, bindingInvalidationReason, forgetBinding, getBinding } from "./session-reattach.ts";
 import {
@@ -165,6 +166,7 @@ async function createResidentAttempt(
 		invalidationReason: bindingInvalidationReason(sessionId),
 		credentialDigest: auth.credentialDigest,
 		changedToolTextRemedy: changedToolTextRemedy((existing ?? binding)?.promptRecord, toolTexts),
+		recordRestart: seesEveryText ? recordRestartReason(existing ?? binding, fingerprint, toolTexts) : undefined,
 	});
 	const firstTurn =
 		existing === undefined && getBinding(sessionId) === undefined && !contextHasPriorAssistantMessage(input.context);

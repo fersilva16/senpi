@@ -52,6 +52,8 @@ export type ContinuityDecisionInput = {
 	credentialDigest?: string;
 	/** Set when a tool text Claude Code recorded for this lineage has changed: how the new one reaches the model. */
 	changedToolTextRemedy?: "requery" | "reseed";
+	/** Set when the request is written to the cache whole anyway and a new transcript makes the record current again. */
+	recordRestart?: "system_prompt_changed" | "toolset_changed";
 };
 
 export type ContinuityDecision =
@@ -288,13 +290,22 @@ function decideFromBinding(input: ContinuityDecisionInput, binding: ContinuityBi
 /**
  * Resume-first except after senpi compaction, which replaces the SDK transcript
  * with the compacted context. Only compaction, a missing transcript, an
- * unrecoverable boundary, a changed text of a tool added mid-conversation, a model identity drift, or account
+ * unrecoverable boundary, a changed system prompt or tool text, a model identity drift, or account
  * drift on the config-dir lane on a persisted binding reaches `flatten`; every other
  * divergence resolves to `fork` (same lineage, new branch) or `reattach` (same
  * session, new query).
  */
 export function decideNativeContinuity(input: ContinuityDecisionInput): ContinuityDecision {
-	return withRecordedInvalidation(withCurrentToolTexts(decideFromState(input), input), input);
+	return withRecordedInvalidation(
+		withCurrentRecord(withCurrentToolTexts(decideFromState(input), input), input),
+		input,
+	);
+}
+
+/** A fork stays one: it drops a turn that Claude Code holds. Its lineage restarts with the next change. */
+function withCurrentRecord(decision: ContinuityDecision, input: ContinuityDecisionInput): ContinuityDecision {
+	if (input.recordRestart === undefined || decision.kind !== "reattach") return decision;
+	return { kind: "flatten", reason: input.recordRestart };
 }
 
 /** Claude Code sends an announced tool as recorded whatever a resumed query passes, so only a new transcript drops it. */

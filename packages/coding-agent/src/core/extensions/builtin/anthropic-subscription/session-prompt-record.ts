@@ -82,6 +82,24 @@ export function changedToolTextRemedy(
 }
 
 /**
+ * Why a request starts a new transcript although it could resume: a text in front of the messages changed, or the tools
+ * did on a lineage whose record is off. Either way the whole conversation is written to the cache again. A resumed
+ * lineage would keep the record off, and write it again for each tool that comes or goes later. A new transcript costs
+ * the same once, and its record is current.
+ */
+export function recordRestartReason(
+	lineage: { systemPromptHash: string; toolsetHash: string; promptRecord?: PromptRecord } | undefined,
+	fingerprint: { systemPromptHash: string; toolsetHash: string },
+	current: ToolTexts,
+): "system_prompt_changed" | "toolset_changed" | undefined {
+	if (lineage === undefined) return undefined;
+	const { promptRecord, systemPromptHash, toolsetHash } = lineage;
+	if (systemPromptHash !== fingerprint.systemPromptHash) return "system_prompt_changed";
+	if (changedToolTextRemedy(promptRecord, current) !== undefined) return "toolset_changed";
+	return toolsetHash !== fingerprint.toolsetHash && !promptRecord?.inUse ? "toolset_changed" : undefined;
+}
+
+/**
  * The record as the next query on the same lineage leaves it. A lineage without one stays without one.
  * `otherTextChanged` says that the system prompt changed, or that senpi no longer sees every recorded text.
  */
