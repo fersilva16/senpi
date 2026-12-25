@@ -24,20 +24,48 @@ export const ENVIRONMENT_CONTEXT_MESSAGE_TYPE = "environment-context";
 export interface EnvironmentContext {
 	/** Working directory with `/` separators. */
 	cwd: string;
-	/** What the host's clock says, or the machine's calendar date, `YYYY-MM-DD`. */
+	/** The host's time in words, or the machine's calendar date, `YYYY-MM-DD`. */
 	currentDate: string;
 }
 
-/** A host extension sets this to say the time itself, in the zone it knows the user is in. */
-interface HostClock {
-	/** The text of `<current_date>`. */
-	now(): string;
-	/** Whether the text the session was last told still holds. */
-	same(told: string, now: string): boolean;
+/**
+ * A host that knows where the user is sets `SENPI_CLOCK_NOTE`, and the time is said in full with the note after it.
+ * `SENPI_CLOCK_ZONE` names the IANA zone, else it is the machine's. Both are read each time, so a host may change them
+ * under a live session.
+ */
+function hostTime(now: Date): string | undefined {
+	const note = process.env.SENPI_CLOCK_NOTE;
+	if (note === undefined) return undefined;
+	const format = new Intl.DateTimeFormat("en-US", {
+		timeZone: process.env.SENPI_CLOCK_ZONE || undefined,
+		weekday: "long",
+		year: "numeric",
+		month: "2-digit",
+		day: "2-digit",
+		hour: "2-digit",
+		minute: "2-digit",
+		hourCycle: "h23",
+		timeZoneName: "longOffset",
+	});
+	const part = Object.fromEntries(format.formatToParts(now).map(({ type, value }) => [type, value]));
+	const offset = part.timeZoneName.replace("GMT", "UTC");
+	const zone = format.resolvedOptions().timeZone;
+	return `${part.weekday} ${part.year}-${part.month}-${part.day}, ${part.hour}:${part.minute} in ${zone} (${offset})${note}`;
 }
 
-declare global {
-	var limiClock: HostClock | undefined;
+/** How old the host's time may be when a prompt comes, before it is said again. */
+const HOST_TIME_MINUTES = 60;
+
+/** Whether only the time of day moved, by less than `HOST_TIME_MINUTES`. */
+function isSameHostTime(told: string, now: string): boolean {
+	const time = /(\d\d):(\d\d)/;
+	const minutes = (text: string) => {
+		const [, hour, minute] = time.exec(text) ?? [];
+		return Number(hour) * 60 + Number(minute);
+	};
+	return (
+		told.replace(time, "") === now.replace(time, "") && Math.abs(minutes(now) - minutes(told)) < HOST_TIME_MINUTES
+	);
 }
 
 /**
@@ -60,7 +88,7 @@ function pinnedCurrentDate(): string | undefined {
 
 export function resolveEnvironmentContext(cwd: string, now: Date = new Date()): EnvironmentContext {
 	// The "sv" locale writes a date as YYYY-MM-DD.
-	const currentDate = pinnedCurrentDate() ?? globalThis.limiClock?.now() ?? new Intl.DateTimeFormat("sv").format(now);
+	const currentDate = pinnedCurrentDate() ?? hostTime(now) ?? new Intl.DateTimeFormat("sv").format(now);
 	return { cwd: cwd.replace(/\\/g, "/"), currentDate };
 }
 
@@ -119,8 +147,7 @@ export function environmentContextMessageIfChanged(
 	const latest = latestEnvironmentContext(messages);
 	if (
 		latest?.cwd === current.cwd &&
-		(latest.currentDate === current.currentDate ||
-			globalThis.limiClock?.same(latest.currentDate, current.currentDate))
+		(latest.currentDate === current.currentDate || isSameHostTime(latest.currentDate, current.currentDate))
 	)
 		return undefined;
 	return createEnvironmentContextMessage(current);

@@ -283,6 +283,20 @@ describe("socket extension", () => {
 		expect(process.env.EXTENSION_SET).toBe("yes");
 	});
 
+	it("lets the program set and unset a variable while the session runs", async () => {
+		vi.stubEnv("EXTENSION_SET", undefined);
+		vi.stubEnv("EXTENSION_ONCE", "before");
+		await program({ commands: [{ name: "set" }] }, async (_line: CommandLine, call) => {
+			await call("env", ["EXTENSION_SET"], [await call("env", ["EXTENSION_ONCE"])]);
+			await call("env", ["EXTENSION_ONCE"], [null]);
+		});
+		const harness = await harnessOf();
+
+		await harness.session.prompt("/set");
+
+		expect([process.env.EXTENSION_SET, process.env.EXTENSION_ONCE]).toEqual(["before", undefined]);
+	});
+
 	it("says how the process ends while the session lasts, and leaves no listener behind", async () => {
 		const names = ["SIGTERM", "SIGHUP", "exit"];
 		const before = names.map((name) => process.listeners(name as "exit"));

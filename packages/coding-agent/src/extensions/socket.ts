@@ -75,7 +75,10 @@ type Register = {
 /** What the program writes. */
 type FromProgram =
 	| Register
-	/** Calls (or reads) `path` on `on`. `within` picks the context of a request that still waits. */
+	/**
+	 * Calls (or reads) `path` on `on`. An argument sets a variable of the environment, and null unsets it. `within`
+	 * picks the context of a request that still waits.
+	 */
 	| { type: "call"; id: number; on: "pi" | "ctx" | "env"; path: string[]; args?: unknown[]; within?: number }
 	/** A partial result of the tool call `id`. */
 	| { type: "update"; id: number; value: unknown }
@@ -93,6 +96,11 @@ type Link = {
 	waiting: Map<number, Waiting>;
 	/** The events senpi stopped waiting for. Their late answers are dropped. */
 	overdue: Set<number>;
+};
+
+const setVariable = (name: string, value: string | null) => {
+	if (value === null) delete process.env[name];
+	else process.env[name] = value;
 };
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -166,6 +174,7 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 		from: Link,
 		{ on, path: keys, args, within }: Extract<FromProgram, { type: "call" }>,
 	): Promise<unknown> => {
+		if (on === "env" && args?.length) return setVariable(keys[0], args[0] as string | null);
 		const ctx = within === undefined ? latest : from.waiting.get(within)?.ctx;
 		let owner: unknown;
 		let value: unknown = { pi, ctx, env: process.env }[on];
@@ -202,10 +211,7 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 	const register = (to: Link, what: Register) => {
 		for (const off of undo) off();
 		undo = [];
-		for (const [name, value] of Object.entries(what.env ?? {})) {
-			if (value === null) delete process.env[name];
-			else process.env[name] = value;
-		}
+		for (const [name, value] of Object.entries(what.env ?? {})) setVariable(name, value);
 		const on = pi.on as (name: string, handler: unknown, options?: Json) => () => void;
 		for (const wanted of what.events ?? []) {
 			const handler = (event: unknown, ctx: ExtensionContext) => handle(wanted, event, ctx);

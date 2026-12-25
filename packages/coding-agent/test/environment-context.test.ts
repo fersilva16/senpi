@@ -51,23 +51,44 @@ describe("resolveEnvironmentContext date", () => {
 	});
 });
 
-describe("the host's clock", () => {
-	afterEach(() => {
-		globalThis.limiClock = undefined;
+describe("the host's time", () => {
+	const NOW = new Date("2026-12-25T11:49:00.000Z");
+	const at = (iso: string) => resolveEnvironmentContext("/repo", new Date(iso));
+
+	afterEach(() => vi.unstubAllEnvs());
+
+	test("is said in the zone the host names, with the host's note", () => {
+		vi.stubEnv("SENPI_CLOCK_NOTE", ", the user's time");
+		vi.stubEnv("SENPI_CLOCK_ZONE", "America/Sao_Paulo");
+		expect(resolveEnvironmentContext("/repo", NOW).currentDate).toBe(
+			"Friday 2026-12-25, 08:49 in America/Sao_Paulo (UTC-03:00), the user's time",
+		);
+
+		vi.stubEnv("SENPI_CLOCK_ZONE", "Asia/Tokyo");
+		expect(resolveEnvironmentContext("/repo", NOW).currentDate).toMatch(/^Friday 2026-12-25, 20:49 in Asia\/Tokyo/);
 	});
 
-	test("says the time in place of the machine's date", () => {
-		globalThis.limiClock = { now: () => "Friday 09:00", same: () => false };
+	test("is the machine's without a zone, and the machine's date without a note", () => {
+		vi.stubEnv("SENPI_CLOCK_ZONE", undefined);
+		vi.stubEnv("SENPI_CLOCK_NOTE", ", this machine's time");
+		const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+		expect(resolveEnvironmentContext("/repo", NOW).currentDate).toContain(` in ${timeZone} (UTC`);
 
-		expect(resolveEnvironmentContext("/repo", LATE_UTC).currentDate).toBe("Friday 09:00");
+		vi.stubEnv("SENPI_CLOCK_NOTE", undefined);
+		expect(resolveEnvironmentContext("/repo", NOW).currentDate).toMatch(/^\d{4}-\d\d-\d\d$/);
 	});
 
-	test("decides whether what the session was last told still holds", () => {
-		const told = [createEnvironmentContextMessage({ cwd: "/repo", currentDate: "Friday 09:00" })];
-		globalThis.limiClock = { now: () => "", same: (_told, now) => now === "Friday 09:30" };
+	test("is said again after an hour, on another day, in another zone and in another folder", () => {
+		vi.stubEnv("SENPI_CLOCK_NOTE", "");
+		vi.stubEnv("SENPI_CLOCK_ZONE", "UTC");
+		const told = [createEnvironmentContextMessage(at("2026-12-25T11:49:00Z"))];
+		const said = (current: ReturnType<typeof at>) => environmentContextMessageIfChanged(told, current) !== undefined;
 
-		expect(environmentContextMessageIfChanged(told, { cwd: "/repo", currentDate: "Friday 09:30" })).toBeUndefined();
-		expect(environmentContextMessageIfChanged(told, { cwd: "/repo", currentDate: "Friday 11:00" })).toBeDefined();
-		expect(environmentContextMessageIfChanged(told, { cwd: "/other", currentDate: "Friday 09:30" })).toBeDefined();
+		expect(said(at("2026-12-25T12:48:59Z"))).toBe(false);
+		expect(said(at("2026-12-25T12:49:00Z"))).toBe(true);
+		expect(said(at("2026-12-26T11:49:00Z"))).toBe(true);
+		expect(said({ ...at("2026-12-25T11:49:00Z"), cwd: "/other" })).toBe(true);
+		vi.stubEnv("SENPI_CLOCK_ZONE", "Europe/Lisbon");
+		expect(said(at("2026-12-25T11:49:00Z"))).toBe(true);
 	});
 });
