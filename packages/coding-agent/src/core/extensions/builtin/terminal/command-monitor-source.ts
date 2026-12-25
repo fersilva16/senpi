@@ -212,7 +212,6 @@ export class CommandMonitorSource {
 		record.unsubscribeOutput?.();
 		record.unsubscribeExit?.();
 		this.#records.delete(record.id);
-		this.#host.changed();
 		const exit = record.runtime.exitResult;
 		const status = describeExit(record.runtime) ?? "exited";
 		const code = exit?.exitCode;
@@ -227,6 +226,8 @@ export class CommandMonitorSource {
 			// "killed at deadline" names the cause instead.
 			summary: exit?.timedOut ? `watcher killed at deadline (${status})` : `watcher ${status}${codeText}`,
 		});
+		// After the summary: its delivery must hold the session before the wake source closes.
+		this.#host.changed();
 		this.#host.ended(record, exit?.timedOut ? "timeout" : exit?.cancelled ? "killed" : "exit", code ?? null);
 	}
 
