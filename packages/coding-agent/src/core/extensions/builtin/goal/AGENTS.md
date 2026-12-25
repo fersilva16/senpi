@@ -54,7 +54,7 @@ This is the deliberate divergence from `pi-goal` and codex. `tokenBudget` is ine
 - Goal tools report failure by throwing.
 - The goal file is `<sessionDir>/extensions/goal/<threadId>.json`, or lives under `<agentDir>/extensions/goal/no-session/<cwd hash>/` when the session has no file. Write it only through `store.ts`: mutations need both the in-process queue and the cross-process lock (senpi#2499).
 - Over-long objectives are truncated with a marker and the full text is saved to a side file, never rejected.
-- The todo-owed backstop is the no-goal mirror: at most `TODO_OWED_CHAIN_LIMIT` nudges per unattended chain, only when nothing else owns the turn end, and never in `print` or `json` mode.
+- The todo-owed backstop is the no-goal mirror: one nudge until the user writes again, only when the agent stopped in its own work and nothing else owns the turn end, and never in `print` or `json` mode.
 - Tickers require a UI and must stop on their owning lifecycle cleanup.
 
 ## TESTS

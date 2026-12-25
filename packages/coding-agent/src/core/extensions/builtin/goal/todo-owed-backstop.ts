@@ -1,8 +1,7 @@
 // Turn-end backstop for main sessions without an active goal: a text-only end of turn
-// while the todo list still has open tasks gets one hidden nudge (two per chain at most).
-// Anthropic's Opus 5.5 guide, "Unattended agentic runs": "If a turn ends with items still
-// open and no blocker stated, send a short user message naming them" and "stop after two
-// or three automatic continuations on the same task rather than repeating them indefinitely".
+// in the middle of the agent's own work, while the todo list still has open tasks, gets one
+// hidden nudge, once until the user writes again. Each nudge is a model request and one more
+// message for the user to read, so a turn that answered them or reported a result gets none.
 
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import { createSessionLogger, type SessionLogger } from "../../../session-log.ts";
@@ -18,8 +17,7 @@ import { type Goal, goalDisplayStatus } from "./types.ts";
 
 export const TODO_OWED_CUSTOM_TYPE = "senpi.todo-owed";
 export const TODO_OWED_REMINDER_EVENT = "todo_owed_reminder";
-export const TODO_OWED_CHAIN_LIMIT = 2;
-const TODO_OWED_SECOND_PREFIX = "Second and final reminder. ";
+const TODO_TOOL_NAME = "todo";
 
 /** One-shot, non-interactive runs; the same set `terminal/notify.ts` never wakes. */
 const NON_INTERACTIVE_MODES: ReadonlySet<ExtensionMode> = new Set(["print", "json"]);
@@ -38,9 +36,10 @@ export type TodoOwedSuppression =
 	| "goal-stopped"
 	| "ask-user-call"
 	| "question"
+	| "answered"
 	| "cap";
 
-/** What the backstop did at a turn end: delivered a nudge, hit the chain cap, or stood down for a reason. */
+/** What the backstop did at a turn end: delivered its nudge, stopped after it, or stood down for a reason. */
 export type TodoOwedOutcome = "delivered" | "capped" | TodoOwedSuppression;
 
 export type TodoOwedReminderEvent = {
@@ -72,20 +71,16 @@ export function collectOnDutySources(input: TodoOwedInput): string[] {
 	return [...new Set(sources)];
 }
 
-export function buildTodoOwedReminder(anchors: { ask: string; now: string; next: string }, final: boolean): string {
-	const prefix = final ? TODO_OWED_SECOND_PREFIX : "";
+export function buildTodoOwedReminder(anchors: { ask: string; now: string; next: string }): string {
 	return `<system-reminder>
-${prefix}The turn ended with open todo work and no question to the user. Ask: ${anchors.ask}. Now: ${anchors.now}. Next: ${anchors.next}. Either continue the next open task now with real tool calls, or mark it done/dropped via the todo tool and tell the user in one sentence why you stopped. Do not restate the plan.
+The turn ended with open todo work and no question to the user. Ask: ${anchors.ask}. Now: ${anchors.now}. Next: ${anchors.next}. Either continue the next open task now with real tool calls, or mark it done/dropped via the todo tool and tell the user in one sentence why you stopped. Do not restate the plan.
 </system-reminder>`;
 }
 
-/**
- * The one notice left after the automatic continuations ran out (#10026): what is unfinished, why
- * the agent stopped (it kept ending turns with work open), and the action that resumes it.
- */
-export function buildTodoOwedStopNotice(openTasks: number, now: string, continuations: number): string {
+/** The notice left when the agent stopped again after its nudge: what is unfinished, and the action that resumes it. */
+export function buildTodoOwedStopNotice(openTasks: number, now: string): string {
 	const tasks = openTasks === 1 ? "1 open todo task" : `${openTasks} open todo tasks`;
-	return `Agent stopped with ${tasks} (Now: ${now}): ${continuations} automatic continuations in a row ended without closing a task. Reply to resume it, or close the work with /todo done or /todo drop.`;
+	return `Agent stopped with ${tasks} (Now: ${now}), after one reminder. Reply to resume it, or close the work with /todo done or /todo drop.`;
 }
 
 /** True when the last non-empty paragraph of the text ends any sentence with `?`. */
@@ -114,6 +109,20 @@ export function calledAskUser(messages: readonly AgentMessage[]): boolean {
 	);
 }
 
+/**
+ * Whether the turn ended in the middle of the agent's own work. After a user message that takes a `todo` call: without
+ * one the turn answered them. A turn that no user message started (a job's or a child's result) takes any call: a
+ * text-only one is the report the user waited for.
+ */
+export function stoppedInOwnWork(messages: readonly AgentMessage[]): boolean {
+	const asked = messages.findLastIndex((message) => message.role === "user");
+	const called = messages
+		.slice(asked + 1)
+		.flatMap((message) => (message.role === "assistant" ? message.content : []))
+		.flatMap((content) => (content.type === "toolCall" ? [content.name] : []));
+	return asked === -1 ? called.length > 0 : called.includes(TODO_TOOL_NAME);
+}
+
 function readTurnEndBackstopSetting(ctx: ExtensionContext): boolean {
 	return SettingsManager.create(ctx.cwd, ctx.agentDir, {
 		projectTrusted: ctx.isProjectTrusted(),
@@ -122,7 +131,7 @@ function readTurnEndBackstopSetting(ctx: ExtensionContext): boolean {
 
 /**
  * The first clause that makes the ended turn NOT owe a nudge, or undefined when every
- * clause holds except the per-chain cap. Child sessions are untagged today (their header
+ * clause holds except the cap of one. Child sessions are untagged today (their header
  * carries no `parentSession`), so they pass the main-session clause and are treated as main.
  */
 export async function firstTodoOwedSuppression(
@@ -144,23 +153,19 @@ export async function firstTodoOwedSuppression(
 	if (input.goal?.status === "active" && input.goal.continuationStoppedAt !== undefined) return "goal-stopped";
 	if (calledAskUser(event.messages)) return "ask-user-call";
 	if (endsWithQuestion(assistantText(lastAssistantMessage(event.messages)))) return "question";
+	if (!stoppedInOwnWork(event.messages)) return "answered";
 	if (!readTurnEndBackstopSetting(ctx)) return "disabled";
 	return undefined;
 }
 
 /**
- * Per-session chain state. The chain counts nudges since the last accepted direct user
- * input (or `session_start` / `session_tree`); after two deliveries the third owed turn
- * notifies the user once and every later one stays silent until the chain resets.
+ * Per-session chain state, since the last accepted direct user input (or `session_start` / `session_tree`): the
+ * first owed turn is nudged, the next one notifies the user, and every later one stays silent until the chain resets.
  */
 export class TodoOwedBackstop {
 	readonly #pi: ExtensionAPI;
-	#remindersThisChain = 0;
+	#remindedThisChain = false;
 	#notifiedThisChain = false;
-	// The open tasks when the last nudge was sent. A turn that closed one of them made progress, so
-	// the cap counts only consecutive continuations that closed nothing (#10026). Adding tasks is not
-	// progress: an agent that only appends work still reaches the cap.
-	#openTasksAtLastNudge: ReadonlySet<string> | undefined;
 	#logger: SessionLogger | undefined;
 
 	constructor(pi: ExtensionAPI) {
@@ -168,9 +173,8 @@ export class TodoOwedBackstop {
 	}
 
 	resetChain(): void {
-		this.#remindersThisChain = 0;
+		this.#remindedThisChain = false;
 		this.#notifiedThisChain = false;
-		this.#openTasksAtLastNudge = undefined;
 	}
 
 	async afterAgentEnd(input: TodoOwedInput): Promise<TodoOwedOutcome> {
@@ -185,7 +189,7 @@ export class TodoOwedBackstop {
 				ctx.ui.setStatus("todo-waiting", `waiting: ${sources.join(", ")}`);
 				this.#emit({
 					sessionId: ctx.sessionManager.getSessionId(),
-					chainCount: this.#remindersThisChain,
+					chainCount: this.#remindedThisChain ? 1 : 0,
 					openTasks: openTodoTaskContents(todo.phases).length,
 					now: anchors.now,
 					next: anchors.next,
@@ -197,23 +201,19 @@ export class TodoOwedBackstop {
 		}
 		const { ctx } = input;
 		const { todo } = await readGoalBranchFacts(ctx.sessionManager);
-		const openTaskContents = openTodoTaskContents(todo.phases);
-		const openTasks = openTaskContents.length;
-		const stillOpen = new Set(openTaskContents);
-		const previous = this.#openTasksAtLastNudge;
-		if (previous !== undefined && [...previous].some((task) => !stillOpen.has(task))) this.resetChain();
+		const openTasks = openTodoTaskContents(todo.phases).length;
 		const anchors = describeAskNowNext(todo);
 		const sessionId = ctx.sessionManager.getSessionId();
-		if (this.#remindersThisChain >= TODO_OWED_CHAIN_LIMIT) {
+		if (this.#remindedThisChain) {
 			if (this.#notifiedThisChain) {
 				this.#logSuppression(ctx, "cap");
 				return "cap";
 			}
 			this.#notifiedThisChain = true;
-			ctx.ui.notify(buildTodoOwedStopNotice(openTasks, anchors.now, this.#remindersThisChain), "warning");
+			ctx.ui.notify(buildTodoOwedStopNotice(openTasks, anchors.now), "warning");
 			this.#emit({
 				sessionId,
-				chainCount: this.#remindersThisChain,
+				chainCount: 1,
 				openTasks,
 				now: anchors.now,
 				next: anchors.next,
@@ -221,16 +221,15 @@ export class TodoOwedBackstop {
 			});
 			return "capped";
 		}
-		this.#remindersThisChain += 1;
-		this.#openTasksAtLastNudge = stillOpen;
-		const content = buildTodoOwedReminder(anchors, this.#remindersThisChain === TODO_OWED_CHAIN_LIMIT);
+		this.#remindedThisChain = true;
+		const content = buildTodoOwedReminder(anchors);
 		this.#pi.sendMessage(
 			{ customType: TODO_OWED_CUSTOM_TYPE, content, display: false },
 			{ triggerTurn: true, deliverAs: "followUp" },
 		);
 		this.#emit({
 			sessionId,
-			chainCount: this.#remindersThisChain,
+			chainCount: 1,
 			openTasks,
 			now: anchors.now,
 			next: anchors.next,
