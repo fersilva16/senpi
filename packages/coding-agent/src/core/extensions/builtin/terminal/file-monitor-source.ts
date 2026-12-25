@@ -217,8 +217,9 @@ export class FileMonitorSource {
 		record.watcher.close();
 		record.release();
 		this.#files.delete(record.id);
-		this.#host.changed();
 		this.#host.emit(record, { type: "summary", id: record.id, description: record.description, summary });
+		// After the summary: its delivery must hold the session before the wake source closes.
+		this.#host.changed();
 		const reason =
 			summary === "watcher timed_out"
 				? "timeout"
