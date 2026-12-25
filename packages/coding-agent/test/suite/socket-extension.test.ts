@@ -242,6 +242,33 @@ describe("socket extension", () => {
 		expect(getUserTexts(harness)).toEqual(["hello first second"]);
 	});
 
+	it("sends only the fields of an event that the program asked for", async () => {
+		const heard: unknown[] = [];
+		const fields = ["message.role", "message.usage.output", "message.nothing", "missing"];
+		await program(
+			{
+				events: [
+					{ name: "message_end", fields },
+					{ name: "agent_settled", fields: [] },
+				],
+			},
+			(line) => {
+				if (line.type === "event") heard.push(line.event);
+			},
+		);
+		const harness = await harnessOf();
+		harness.setResponses([fauxAssistantMessage("a long answer")]);
+
+		await harness.session.prompt("hello");
+
+		await vi.waitFor(() => expect(heard).toHaveLength(3));
+		expect(heard).toEqual([
+			{ message: { role: "user", usage: {} } },
+			{ message: { role: "assistant", usage: { output: expect.any(Number) } } },
+			{},
+		]);
+	});
+
 	it("takes a compaction from the program", async () => {
 		const events = [{ name: "session_before_compact", answer: true }];
 		await program({ events }, async (line: EventLine<SessionBeforeCompactEvent>) => {
