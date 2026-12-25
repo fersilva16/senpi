@@ -136,9 +136,10 @@ export class RpcMonitorSource {
 		record.rpcWatch.stop();
 		clearTimeout(record.deadline);
 		this.#records.delete(id);
-		this.#host.changed();
 		if (summary !== "watcher disposed")
 			this.#host.emit(record, { type: "summary", id, description: record.description, summary });
+		// After the summary: its delivery must hold the session before the wake source closes.
+		this.#host.changed();
 		this.#host.ended(
 			record,
 			reason ??
