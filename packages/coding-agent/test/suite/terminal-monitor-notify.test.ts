@@ -25,6 +25,18 @@ describe("terminal monitor event delivery", () => {
 		expect(sent[0]?.options).toEqual({ triggerTurn: true, deliverAs: "steer" });
 	});
 
+	it("delivers an exit summary at once, with the lines that waited to coalesce", () => {
+		const { notifier, sent } = createNotifier();
+		notifier.notifyEvent(line("bash_1", "build", "last line"));
+		expect(sent).toHaveLength(0);
+
+		notifier.notifyEvent(summary("bash_1", "build", "watcher exited (exit code 0)"));
+
+		expect(sent).toHaveLength(1);
+		expect(sent[0]?.message.content).toContain("last line");
+		expect(sent[0]?.message.content).toContain("watcher exited (exit code 0)");
+	});
+
 	it("queues monitor events as a follow-up in next-turn mode", () => {
 		const { notifier, scheduler, sent } = createNotifier({ mode: "next-turn" });
 		notifier.notifyEvent(line("bash_next", "next", "queued"));

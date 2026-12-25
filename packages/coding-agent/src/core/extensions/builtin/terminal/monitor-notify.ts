@@ -103,13 +103,14 @@ export class MonitorNotifier {
 		} else {
 			this.#events.push(event);
 		}
+		// An exit summary goes out at once: once its wake source closes, only the delivery holds the session.
+		if (event.type === "summary") {
+			this.#flush();
+			return;
+		}
 		// A paced monitor out of tokens is not flushed before its next token: no wasted wake-ups.
 		const now = this.#scheduler.now();
-		const delay =
-			event.type === "summary"
-				? settings.coalesceWindowMs
-				: Math.max(settings.coalesceWindowMs, this.#pacer.readyAt(event.id, now) - now);
-		this.#schedule(delay);
+		this.#schedule(Math.max(settings.coalesceWindowMs, this.#pacer.readyAt(event.id, now) - now));
 	}
 
 	/** Any explicit user or tool activity breaks a consecutive monitor-only wake streak. */
