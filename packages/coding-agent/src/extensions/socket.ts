@@ -58,9 +58,10 @@ type Register = {
 	env?: Record<string, string | null>;
 	/**
 	 * One handler each, which run in this order. An event's line carries `as`, or `name` without it. With `answer`,
-	 * senpi waits for the program's result, for `limitMs` at most, and uses it as the handler's.
+	 * senpi waits for the program's result, for `limitMs` at most, and uses it as the handler's. With `fields`, the
+	 * line carries only those of the event, each a path such as `message.usage`, so a long message stays here.
 	 */
-	events?: { name: string; as?: string; answer?: boolean; limitMs?: number; options?: Json }[];
+	events?: { name: string; as?: string; answer?: boolean; limitMs?: number; fields?: string[]; options?: Json }[];
 	channels?: string[];
 	tools?: (Json & { name: string })[];
 	commands?: (Json & { name: string; completes?: boolean })[];
@@ -102,6 +103,23 @@ const setVariable = (name: string, value: string | null) => {
 	if (value === null) delete process.env[name];
 	else process.env[name] = value;
 };
+
+/** Copies the values at `paths` of `from`, and leaves out those that are not there. */
+function pick(from: unknown, paths: string[]): Json {
+	const picked: Json = {};
+	for (const path of paths) {
+		const keys = path.split(".");
+		const last = keys.pop() ?? path;
+		let source = from as Json | undefined;
+		let target = picked;
+		for (const key of keys) {
+			source = source?.[key] as Json | undefined;
+			target = (target[key] ??= {}) as Json;
+		}
+		if (source?.[last] !== undefined) target[last] = source[last];
+	}
+	return picked;
+}
 
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
@@ -187,13 +205,14 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 	};
 
 	const handle = async (
-		{ name: on, as: name = on, answer, limitMs = limits.eventMs }: NonNullable<Register["events"]>[number],
-		event: unknown,
+		{ name: on, as: name = on, answer, limitMs = limits.eventMs, fields }: NonNullable<Register["events"]>[number],
+		whole: unknown,
 		ctx: ExtensionContext,
 	) => {
 		latest = ctx;
 		const to = link;
 		if (!to) return;
+		const event = fields ? pick(whole, fields) : whole;
 		if (!answer) return send(to, { type: "event", name, event });
 		if (to.overdue.size > 0) {
 			const id = ++lastId;
