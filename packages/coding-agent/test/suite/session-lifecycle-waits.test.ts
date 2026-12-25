@@ -65,69 +65,65 @@ describe("a question asked without waiting", () => {
 		["dismissed", "after"],
 		["timed out", "during"],
 		["timed out", "after"],
-	] as const)(
-		"%s %s its turn is one wait, and the session finishes once",
-		async (end, when) => {
-			if (end === "timed out") vi.useFakeTimers({ shouldAdvanceTime: true });
-			const { fixture, events, until, lifecycles } = await started([goalExtension, askUserExtension]);
-			const client = fixture.bind({ capabilities: ["interactive_user", "question"] });
-			await client.send({ type: "set_client_info", capabilities: ["interactive_user", "question"] });
-			const closed = Promise.withResolvers<void>();
-			const ask = fauxToolCall("ask_user_question", {
-				questions: [
-					{
-						question: "Which port?",
-						header: "Port",
-						multiSelect: false,
-						options: [{ label: "80" }, { label: "443" }],
-					},
-				],
-				waitForAnswer: false,
-			});
-			fixture.harness.setResponses([
-				fauxAssistantMessage([ask], { stopReason: "toolUse" }),
-				async () => {
-					if (when === "during") await closed.promise;
-					return fauxAssistantMessage("All done.");
+	] as const)("%s %s its turn is one wait, and the session finishes once", async (end, when) => {
+		if (end === "timed out") vi.useFakeTimers({ shouldAdvanceTime: true });
+		const { fixture, events, until, lifecycles } = await started([goalExtension, askUserExtension]);
+		const client = fixture.bind({ capabilities: ["interactive_user", "question"] });
+		await client.send({ type: "set_client_info", capabilities: ["interactive_user", "question"] });
+		const closed = Promise.withResolvers<void>();
+		const ask = fauxToolCall("ask_user_question", {
+			questions: [
+				{
+					question: "Which port?",
+					header: "Port",
+					multiSelect: false,
+					options: [{ label: "80" }, { label: "443" }],
 				},
-				fauxAssistantMessage("All done."),
-			]);
-			const asked = client.waitFor(
-				(record) => record.type === "extension_ui_request" && record.method === "question",
-				10_000,
+			],
+			waitForAnswer: false,
+		});
+		fixture.harness.setResponses([
+			fauxAssistantMessage([ask], { stopReason: "toolUse" }),
+			async () => {
+				if (when === "during") await closed.promise;
+				return fauxAssistantMessage("All done.");
+			},
+			fauxAssistantMessage("All done."),
+		]);
+		const asked = client.waitFor(
+			(record) => record.type === "extension_ui_request" && record.method === "question",
+			10_000,
+		);
+
+		const turn = fixture.session.prompt("start");
+		const { id, questions } = (await asked) as unknown as { id: string; questions: { id: string }[] };
+		if (when === "after") await until(() => events.some((event) => event.type === "agent_idle"));
+		await until(() => owed(lifecycles()).length > 0);
+		expect(owed(lifecycles())).toEqual(["question"]);
+
+		if (end === "timed out") await vi.advanceTimersByTimeAsync(60_000);
+		else {
+			const response =
+				end === "dismissed" ? { cancelled: true } : { answers: { [questions[0].id]: { selected: ["80"] } } };
+			await client.handler.handleInputLine(JSON.stringify({ type: "extension_ui_response", id, ...response }));
+		}
+		closed.resolve();
+
+		// An answer and a timeout reach the model as a message, and a turn follows it; a dismissal sends none.
+		const told = () =>
+			events.findIndex(
+				(event) => event.type === "message_end" && JSON.stringify(event.message).includes("[Answer to question"),
 			);
+		if (end !== "dismissed") {
+			await until(() => told() >= 0);
+			expect(owed(lifecycles(events.slice(0, told())))).toEqual(["question"]);
+		}
+		await until(() => owed(lifecycles(events.slice(Math.max(told(), 0)))).includes("finished"));
+		await turn;
+		await fixture.session.waitForSettledSessionWork();
 
-			const turn = fixture.session.prompt("start");
-			const { id, questions } = (await asked) as unknown as { id: string; questions: { id: string }[] };
-			if (when === "after") await until(() => events.some((event) => event.type === "agent_idle"));
-			await until(() => owed(lifecycles()).length > 0);
-			expect(owed(lifecycles())).toEqual(["question"]);
-
-			if (end === "timed out") await vi.advanceTimersByTimeAsync(60_000);
-			else {
-				const response =
-					end === "dismissed" ? { cancelled: true } : { answers: { [questions[0].id]: { selected: ["80"] } } };
-				await client.handler.handleInputLine(JSON.stringify({ type: "extension_ui_response", id, ...response }));
-			}
-			closed.resolve();
-
-			// An answer and a timeout reach the model as a message, and a turn follows it; a dismissal sends none.
-			const told = () =>
-				events.findIndex(
-					(event) => event.type === "message_end" && JSON.stringify(event.message).includes("[Answer to question"),
-				);
-			if (end !== "dismissed") {
-				await until(() => told() >= 0);
-				expect(owed(lifecycles(events.slice(0, told())))).toEqual(["question"]);
-			}
-			await until(() => owed(lifecycles(events.slice(Math.max(told(), 0)))).includes("finished"));
-			await turn;
-			await fixture.session.waitForSettledSessionWork();
-
-			expect(owed(lifecycles())).toEqual(["question", "finished"]);
-		},
-		20_000,
-	);
+		expect(owed(lifecycles())).toEqual(["question", "finished"]);
+	});
 });
 
 it("a monitor that exits after the turn, with a todo open, is no wait on a person and no completion", async () => {
@@ -165,4 +161,4 @@ it("a monitor that exits after the turn, with a todo open, is no wait on a perso
 	expect(woken).toBeGreaterThan(0);
 	expect(owed(lifecycles(events.slice(0, woken)))).toEqual([]);
 	expect(owed(lifecycles())).toEqual(["finished"]);
-}, 20_000);
+});

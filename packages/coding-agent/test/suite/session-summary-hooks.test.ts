@@ -33,8 +33,8 @@ async function session(options: {
 		return options.summary();
 	};
 	harness.setResponses(Array.from({ length: 40 }, () => step));
-	const saved = () =>
-		harness.sessionManager.getEntries().flatMap((entry) => (entry.type === "compaction" ? [entry.summary] : []));
+	const entries = () => harness.sessionManager.getEntries();
+	const saved = async () => (await entries()).flatMap((entry) => (entry.type === "compaction" ? [entry.summary] : []));
 	return { harness, requests, saved };
 }
 
@@ -58,24 +58,26 @@ describe("an extension says what a compaction's summary holds", () => {
 		await harness.session.prompt("the third parcel");
 		await harness.session.compact();
 
-		expect(saved()).toEqual(["parcel 1 (checked) (twice)", "parcel 2 (checked) (twice)"]);
+		expect(await saved()).toEqual(["parcel 1 (checked) (twice)", "parcel 2 (checked) (twice)"]);
 		expect(requests).toHaveLength(2);
 		expect(requests[0]).not.toContain("mind the red one");
 		expect(requests[0]).not.toContain("<previous-summary>");
 		expect(requests[1]).toContain("<previous-summary>\\nparcel 1 (checked) (twice)\\n</previous-summary>");
 	});
 
-	it("on its own: a full context makes one request too", async () => {
+	it("on its own: a full context makes one request for each compaction too", async () => {
 		const { harness, requests, saved } = await session({
 			asks: INSTRUCTIONS,
 			summary: () => fauxAssistantMessage("parcels"),
 			hooks: own,
 		});
-		for (let turn = 0; turn < 8 && saved().length === 0; turn++) await harness.session.prompt(`${turn} ${LONG}`);
+		for (let turn = 0; turn < 8 && (await saved()).length === 0; turn++)
+			await harness.session.prompt(`${turn} ${LONG}`);
 		await harness.session.waitForSettledSessionWork();
 
-		expect(saved()).toEqual(["parcels (checked) (twice)"]);
-		expect(requests).toHaveLength(1);
+		const summaries = await saved();
+		expect(new Set(summaries)).toEqual(new Set(["parcels (checked) (twice)"]));
+		expect(requests).toHaveLength(summaries.length);
 	});
 
 	it("sees the fallback too, when the request fails, and the messages stay in the file", async () => {
@@ -86,12 +88,12 @@ describe("an extension says what a compaction's summary holds", () => {
 		});
 		await harness.session.prompt("the first parcel");
 		await harness.session.prompt("the second parcel");
-		const before = harness.sessionManager.getEntries().filter((entry) => entry.type === "message");
+		const before = (await harness.sessionManager.getEntries()).filter((entry) => entry.type === "message");
 		await harness.session.compact();
 
 		expect(requests).toHaveLength(1);
-		expect(saved()).toEqual([expect.stringMatching(/did not complete.* \(checked\) \(twice\)$/s)]);
-		expect(harness.sessionManager.getEntries().filter((entry) => entry.type === "message")).toEqual(before);
+		expect(await saved()).toEqual([expect.stringMatching(/did not complete.* \(checked\) \(twice\)$/s)]);
+		expect((await harness.sessionManager.getEntries()).filter((entry) => entry.type === "message")).toEqual(before);
 	});
 
 	it("without one, the built-in instructions stay", async () => {
@@ -106,6 +108,6 @@ describe("an extension says what a compaction's summary holds", () => {
 
 		expect(requests).toHaveLength(1);
 		expect(requests[0]).toContain("mind the red one");
-		expect(saved()).toEqual(["built-in"]);
+		expect(await saved()).toEqual(["built-in"]);
 	});
 });

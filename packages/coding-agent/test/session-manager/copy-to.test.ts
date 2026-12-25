@@ -26,17 +26,17 @@ const texts = (file: string) =>
 describe("SessionManager.copyTo", () => {
 	afterEach(() => vi.unstubAllEnvs());
 
-	it("copies the session into another folder and leaves it as it was", () => {
+	it("copies the session into another folder and leaves it as it was", async () => {
 		vi.stubEnv("SENPI_CODING_AGENT_DIR", root());
 		const [from, to] = [root(), root()];
 		const session = SessionManager.create(from);
-		expect(session.copyTo(to)).toBeUndefined();
+		expect(await session.copyTo(to)).toBeUndefined();
 		say(session, "one");
 		const file = session.getSessionFile();
 		assert(file);
 		const before = readFileSync(file, "utf8");
 
-		const copy = session.copyTo(to, { parent: false });
+		const copy = await session.copyTo(to, { parent: false });
 		assert(copy);
 
 		const [header] = lines(copy);
@@ -48,7 +48,7 @@ describe("SessionManager.copyTo", () => {
 		expect(readFileSync(file, "utf8")).toBe(before);
 	});
 
-	it("ends the copy at an entry, beside the session it names as its parent", () => {
+	it("ends the copy at an entry, beside the session it names as its parent", async () => {
 		const [cwd, dir] = [root(), root()];
 		const session = SessionManager.create(cwd, dir);
 		say(session, "one");
@@ -56,9 +56,9 @@ describe("SessionManager.copyTo", () => {
 		const file = session.getSessionFile();
 		assert(file);
 
-		const leafId = session.getEntry(second)?.parentId;
+		const leafId = (await session.getEntry(second))?.parentId;
 		assert(leafId);
-		const copy = session.copyTo(cwd, { leafId });
+		const copy = await session.copyTo(cwd, { leafId });
 		assert(copy);
 
 		expect(texts(copy)).toEqual(["one", "re: one"]);
