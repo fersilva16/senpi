@@ -16,10 +16,10 @@ describe("mcp config", () => {
 		const root = makeRoot();
 		const files = ["one.json", "two.json"].map((name) => join(root.cwd, name));
 		const header = { $concat: ["Bearer ", { $file: "~/key" }] };
-		writeJson(files[0]!, {
+		writeJson(files[0], {
 			mcpServers: { one: { command: "one", args: [TOKEN_EXPR] }, shared: { command: "launcher" } },
 		});
-		writeJson(files[1]!, { mcpServers: { two: { url: "https://two.example/mcp", headers: { "x-key": header } } } });
+		writeJson(files[1], { mcpServers: { two: { url: "https://two.example/mcp", headers: { "x-key": header } } } });
 		writeJson(join(root.agentDir, "mcp.json"), { mcpServers: { shared: { command: "user" } } });
 
 		const env = { TOKEN: "from-env", SENPI_MCP_CONFIG: files.join(delimiter) };

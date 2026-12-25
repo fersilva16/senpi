@@ -339,5 +339,6 @@ function readOnlySession(sessionId: string, cwd: string, live: () => boolean): R
 		reduceHistory: unbound("reduceHistory"),
 		getTree: unbound("getTree"),
 		getSessionName: unbound("getSessionName"),
+		copyTo: unbound("copyTo"),
 	});
 }

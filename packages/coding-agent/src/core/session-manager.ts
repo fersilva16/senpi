@@ -512,6 +512,7 @@ export type ReadonlySessionManager = Pick<
 	| "reduceHistory"
 	| "getTree"
 	| "getSessionName"
+	| "copyTo"
 >;
 
 function createSessionId(): string {
@@ -3519,6 +3520,27 @@ export class SessionManager {
 		}
 
 		return new SessionManager(resolvedTargetCwd, dir, newSessionFile, true);
+	}
+
+	/**
+	 * Copies this session's file into a session of its own that starts in `cwd`, and returns the copy's file. This
+	 * session stays as it is. With `leafId` the copy ends at that entry. It names this session as its parent, unless
+	 * `parent` is false. Returns undefined while this session has no file.
+	 */
+	copyTo(cwd: string, options: { leafId?: string; parent?: boolean } = {}): string | undefined {
+		const source = this.sessionFile;
+		if (!source || !existsSync(source)) return undefined;
+		const copy = SessionManager.forkFrom(source, cwd, resolvePath(cwd) === this.cwd ? this.sessionDir : undefined);
+		if (options.leafId !== undefined) {
+			// The branch deletes the blobs of the file it was cut from, so it is cut from a copy.
+			const whole = copy.sessionFile;
+			copy.createBranchedSession(options.leafId);
+			if (whole) rmSync(whole, { force: true });
+		}
+		const header = headerOf(copy.fileEntries);
+		if (header) header.parentSession = options.parent === false ? undefined : source;
+		copy._rewriteFile();
+		return copy.sessionFile;
 	}
 
 	/**
