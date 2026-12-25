@@ -429,7 +429,12 @@ import {
 } from "./session-control-actions.ts";
 import { computeSessionFailureReport, type SessionFailureReport } from "./session-failure-report.ts";
 import type { HistoryReducer } from "./session-history-reduce.ts";
-import type { ChildLifecycleReport, LifecycleApi, SessionLifecycleEvent } from "./session-lifecycle-types.ts";
+import {
+	type ChildLifecycleReport,
+	type LifecycleApi,
+	SESSION_LIFECYCLE_EVENT,
+	type SessionLifecycleEvent,
+} from "./session-lifecycle-types.ts";
 import { createSessionLogger, type SessionLogger } from "./session-log.ts";
 import type { BranchSummaryEntry, CompactionEntry, SessionEntry, SessionProjection } from "./session-manager.ts";
 import {
@@ -3106,6 +3111,7 @@ export class AgentSession {
 		)
 			this.refreshLifecycle();
 		this._logSessionEvent(event);
+		if (event.type === "session_lifecycle") this._extensionRunner?.emitBusEvent(SESSION_LIFECYCLE_EVENT, event);
 		if (event.type === "retry_fallback_exhausted") this._runFallbackExhausted = true;
 		if (event.type === "entry_appended") {
 			event = { ...event, entry: describeUsageLimitEntry(event.entry) };
@@ -12444,6 +12450,7 @@ export class AgentSession {
 					this._extensionShutdownHandler?.();
 				},
 				getContextUsage: () => this.getContextUsage(),
+				getLifecycle: () => this.lifecycle,
 				getCompactionSettings: () => this._getCompactionSettings(),
 				// One resolver for core and builtin compaction: a configured `compaction.model`
 				// summarizes on a healthy provider too, not only after the account is spent (#830).

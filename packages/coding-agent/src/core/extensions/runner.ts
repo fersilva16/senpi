@@ -671,6 +671,7 @@ export class ExtensionRunner {
 	private isCompactingFn: () => boolean = () => false;
 	private checkReloadVetoFn: ExtensionContextActions["checkReloadVeto"];
 	private getContextUsageFn: () => ContextUsage | undefined = () => undefined;
+	private getLifecycleFn: ExtensionContextActions["getLifecycle"];
 	private getCompactionModelFn: ExtensionContextActions["getCompactionModel"];
 	private getCompactionSettingsFn: ExtensionContextActions["getCompactionSettings"] = () => ({
 		enabled: true,
@@ -891,6 +892,7 @@ export class ExtensionRunner {
 		this.checkReloadVetoFn = contextActions.checkReloadVeto;
 		this.shutdownHandler = contextActions.shutdown;
 		this.getContextUsageFn = contextActions.getContextUsage;
+		this.getLifecycleFn = contextActions.getLifecycle;
 		this.getCompactionSettingsFn = contextActions.getCompactionSettings;
 		this.getCompactionModelFn = contextActions.getCompactionModel;
 		if (contextActions.getPromptCacheSafeWaitSeconds)
@@ -1861,6 +1863,10 @@ export class ExtensionRunner {
 			getContextUsage: () => {
 				runner.assertActive();
 				return runner.getContextUsageFn();
+			},
+			getLifecycle: () => {
+				runner.assertActive();
+				return runner.getLifecycleFn?.();
 			},
 			getCompactionSettings: () => {
 				runner.assertActive();
