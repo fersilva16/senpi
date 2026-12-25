@@ -108,10 +108,11 @@ export function renderEditorLine(input: EditorLineRenderInput): EditorLineRender
 			)
 		: [];
 	const cursorInText = cursor !== undefined && cursor.pos < text.length;
-	const cursorGlyph =
-		cursorInText && cursor.drawFakeCursor
-			? { start: cursor.pos, end: cursor.pos + input.firstGrapheme(text.slice(cursor.pos)).length }
-			: undefined;
+	// Laid out with the hardware cursor too: without a cut point at the cursor its marker is never emitted. The
+	// renderer strips the block when it shows the hardware cursor.
+	const cursorGlyph = cursorInText
+		? { start: cursor.pos, end: cursor.pos + input.firstGrapheme(text.slice(cursor.pos)).length }
+		: undefined;
 	const points = cutPoints(text.length, [...mentions, ...clampMentions(keywords, text.length)], cursorGlyph);
 
 	let out = "";
