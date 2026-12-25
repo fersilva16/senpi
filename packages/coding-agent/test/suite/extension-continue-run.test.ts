@@ -50,9 +50,8 @@ describe("an extension continues a run that stopped early", () => {
 			expect(sent.filter((role) => role === "user" || role === "assistant")).toEqual(["user"]);
 			expect(getUserTexts(harness)).toEqual(["hello"]);
 			expect(getAssistantTexts(harness)).toEqual(["whole"]);
-			const kept = harness.sessionManager
-				.getEntries()
-				.flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
+			const entries = await harness.sessionManager.getEntries();
+			const kept = entries.flatMap((entry) => (entry.type === "message" ? [entry.message] : []));
 			expect(kept.map((message) => message.role)).toEqual(["user", "assistant", "assistant"]);
 			expect(harness.eventsOfType("agent_settled")).toHaveLength(2);
 		},

@@ -11,7 +11,6 @@ import {
 	buildTodoOwedStopNotice,
 	collectOnDutySources,
 	firstTodoOwedSuppression,
-	TODO_OWED_CHAIN_LIMIT,
 	TODO_OWED_CUSTOM_TYPE,
 	TODO_OWED_REMINDER_EVENT,
 	type TodoOwedInput,
@@ -147,10 +146,16 @@ function predicateCtxBase(): ExtensionContext {
 	} as unknown as ExtensionContext;
 }
 
+const LOOK = fauxToolCall("todo", { op: "view" });
+const OWN_WORK = [
+	fauxAssistantMessage([LOOK], { stopReason: "toolUse" }),
+	fauxAssistantMessage("Parser plan is ready."),
+];
+
 function predicateInput(overrides: Partial<TodoOwedInput> = {}): TodoOwedInput {
 	return {
 		ctx: predicateCtxBase(),
-		event: { type: "agent_end", messages: [fauxAssistantMessage("Parser plan is ready.")] },
+		event: { type: "agent_end", messages: OWN_WORK },
 		goal: null,
 		continuationPending: false,
 		hasActiveWakeSources: false,
@@ -162,43 +167,41 @@ function openTodoThen(...finals: FauxResponseStep[]): FauxResponseStep[] {
 	return [fauxAssistantMessage([OPEN_TODO], { stopReason: "toolUse" }), ...finals];
 }
 
-function owedContents(harness: Harness): string[] {
-	return harness.sessionManager
-		.getBranch()
-		.flatMap((entry) =>
-			entry.type === "custom_message" && entry.customType === TODO_OWED_CUSTOM_TYPE && entry.display === false
-				? [typeof entry.content === "string" ? entry.content : ""]
-				: [],
-		);
+async function owedContents(harness: Harness): Promise<string[]> {
+	return (await harness.sessionManager.getBranch()).flatMap((entry) =>
+		entry.type === "custom_message" && entry.customType === TODO_OWED_CUSTOM_TYPE && entry.display === false
+			? [typeof entry.content === "string" ? entry.content : ""]
+			: [],
+	);
 }
 
 describe("firstTodoOwedSuppression", () => {
-	it("reports no suppression for an owed main-session turn without a goal", () => {
+	it("reports no suppression for an owed main-session turn without a goal", async () => {
 		// given / when
-		const suppression = firstTodoOwedSuppression(predicateInput());
+		const suppression = await firstTodoOwedSuppression(predicateInput());
 
 		// then
 		expect(suppression).toBeUndefined();
 	});
 
-	it("suppresses while a goal owns the turn end, even with no continuation pending", () => {
+	it("suppresses while a goal owns the turn end, even with no continuation pending", async () => {
 		// given
 		const input = predicateInput({ goal: goalFixture("active") });
 
 		// when
-		const suppression = firstTodoOwedSuppression(input);
+		const suppression = await firstTodoOwedSuppression(input);
 
 		// then
 		expect(suppression).toBe("waiting");
 		expect(collectOnDutySources(input)).toEqual(["active-goal"]);
 	});
 
-	it("suppresses while a wake source (a background child, monitor, eval cell or open question) will wake the turn (#10026)", () => {
+	it("suppresses while a wake source (a background child, monitor, eval cell or open question) will wake the turn (#10026)", async () => {
 		// given
 		const input = predicateInput({ hasActiveWakeSources: true });
 
 		// when
-		const suppression = firstTodoOwedSuppression(input);
+		const suppression = await firstTodoOwedSuppression(input);
 
 		// then: #3163 folds wake sources into the named "waiting" suppression.
 		expect(suppression).toBe("waiting");
@@ -207,7 +210,7 @@ describe("firstTodoOwedSuppression", () => {
 
 	it.each(["subagent", "non-interactive", "pending-messages", "continuation-pending"] as const)(
 		"suppresses on the %s clause",
-		(clause) => {
+		async (clause) => {
 			// given
 			const input = predicateInput(
 				clause === "subagent"
@@ -220,7 +223,7 @@ describe("firstTodoOwedSuppression", () => {
 			);
 
 			// when
-			const suppression = firstTodoOwedSuppression(input);
+			const suppression = await firstTodoOwedSuppression(input);
 
 			// then
 			expect(suppression).toBe(
@@ -228,6 +231,33 @@ describe("firstTodoOwedSuppression", () => {
 			);
 		},
 	);
+
+	const asked = (text: string) => ({ role: "user" as const, content: text, timestamp: 1 });
+	const ran = (name: string) => fauxAssistantMessage([fauxToolCall(name, {})], { stopReason: "toolUse" });
+	const said = fauxAssistantMessage("Half of it is written.");
+
+	it.each([
+		["a reply to the user", [asked("how far is it?"), said]],
+		["a reply that took a look first", [asked("how far is it?"), ran("read"), said]],
+		[
+			"a reply to what the user wrote in the middle of the work",
+			[asked("build it"), ran("todo"), asked("how far?"), said],
+		],
+		["the report of a finished job", [said]],
+	])("suppresses after %s", async (_name, messages) => {
+		expect(await firstTodoOwedSuppression(predicateInput({ event: { type: "agent_end", messages } }))).toBe(
+			"answered",
+		);
+	});
+
+	it.each([
+		["work on the list that the user asked for", [asked("build it"), ran("todo"), ran("bash"), said]],
+		["work that a finished job started", [ran("bash"), said]],
+	])("is owed after %s", async (_name, messages) => {
+		expect(
+			await firstTodoOwedSuppression(predicateInput({ event: { type: "agent_end", messages } })),
+		).toBeUndefined();
+	});
 });
 
 describe("collectOnDutySources", () => {
@@ -245,13 +275,13 @@ describe("collectOnDutySources", () => {
 		).toEqual(["eval", "senpi-task", "active-goal", "continuation-pending", "pending-messages"]);
 	});
 
-	it("does not count a goal whose continuation stopped as on duty", () => {
+	it("does not count a goal whose continuation stopped as on duty", async () => {
 		// given
 		const input = predicateInput({ goal: { ...goalFixture("active"), continuationStoppedAt: 5 } });
 
 		// when / then
 		expect(collectOnDutySources(input)).toEqual([]);
-		expect(firstTodoOwedSuppression(input)).toBe("goal-stopped");
+		expect(await firstTodoOwedSuppression(input)).toBe("goal-stopped");
 	});
 
 	it("ignores inactive wake sources and stopped goals", () => {
@@ -270,13 +300,13 @@ describe("todo-owed backstop through the real AgentSession", () => {
 
 		await harness.session.prompt("build the parser");
 
-		expect(owedContents(harness)).toEqual([]);
+		expect(await owedContents(harness)).toEqual([]);
 		expect(notices).toEqual([]);
 		expect(statuses).toContainEqual({ key: "todo-waiting", text: "waiting: senpi-task" });
 		expect(events).toEqual([
 			expect.objectContaining({ reason: "waiting", sources: ["senpi-task"], chainCount: 0, openTasks: 2 }),
 		]);
-		expect(firstTodoOwedSuppression(predicateInput({ hasActiveWakeSources: true }))).toBe("waiting");
+		expect(await firstTodoOwedSuppression(predicateInput({ hasActiveWakeSources: true }))).toBe("waiting");
 		const log = readFileSync(join(harness.tempDir, "agent", "logs", "session.log"), "utf8");
 		expect(
 			log
@@ -293,30 +323,23 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		);
 	}, 20_000);
 
-	it("keeps the capped turn quiet when a wake source takes duty after the second nudge", async () => {
+	it("keeps the capped turn quiet when a wake source takes duty after the nudge", async () => {
 		const { harness, notices, events, statuses } = await createBackstopHarness({
 			onReminder: (event, pi) => {
-				if (event.reason === "delivered" && event.chainCount === 2) {
+				if (event.reason === "delivered" && event.chainCount === 1) {
 					pi.events.emit(WAKE_SOURCE_STATE_EVENT, { source: "senpi-task", activeCount: 1 });
 				}
 			},
 		});
 		harness.setResponses(
-			openTodoThen(
-				fauxAssistantMessage("Parser plan is ready."),
-				fauxAssistantMessage("Starting the background work."),
-				fauxAssistantMessage("Parser work is running."),
-			),
+			openTodoThen(fauxAssistantMessage("Parser plan is ready."), fauxAssistantMessage("Parser work is running.")),
 		);
 
 		await harness.session.prompt("build the parser");
 
-		expect(owedContents(harness)).toEqual([
-			buildTodoOwedReminder(ANCHORS, false),
-			buildTodoOwedReminder(ANCHORS, true),
-		]);
+		expect(await owedContents(harness)).toEqual([buildTodoOwedReminder(ANCHORS)]);
 		expect(notices).toEqual([]);
-		expect(events.at(-1)).toMatchObject({ reason: "waiting", chainCount: 2, sources: ["senpi-task"] });
+		expect(events.at(-1)).toMatchObject({ reason: "waiting", chainCount: 1, sources: ["senpi-task"] });
 		expect(statuses).toContainEqual({ key: "todo-waiting", text: "waiting: senpi-task" });
 	}, 20_000);
 
@@ -348,12 +371,13 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		publishWakeSource("eval", 0);
 		publishWakeSource("senpi-task", 0);
 		harness.setResponses([
+			fauxAssistantMessage([LOOK], { stopReason: "toolUse" }),
 			fauxAssistantMessage("Continue parser work."),
 			fauxAssistantMessage("What input should the parser accept?"),
 		]);
 		await harness.session.prompt("continue");
 
-		expect(owedContents(harness)).toHaveLength(1);
+		expect(await owedContents(harness)).toHaveLength(1);
 		expect(events.at(-1)?.reason).toBe("delivered");
 		expect(notices).toEqual([]);
 	}, 20_000);
@@ -379,7 +403,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("build the parser");
 
 		// then
-		expect(owedContents(harness)).toEqual([buildTodoOwedReminder(ANCHORS, false)]);
+		expect(await owedContents(harness)).toEqual([buildTodoOwedReminder(ANCHORS)]);
 		expect(harness.faux.state.callCount).toBe(4);
 		expect(events).toEqual([
 			{
@@ -412,7 +436,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("build the parser");
 
 		// then
-		expect(owedContents(harness)).toEqual([]);
+		expect(await owedContents(harness)).toEqual([]);
 		expect(harness.faux.state.callCount).toBe(3);
 	}, 20_000);
 
@@ -429,7 +453,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("build the parser");
 
 		// then
-		expect(owedContents(harness)).toEqual([]);
+		expect(await owedContents(harness)).toEqual([]);
 		expect(harness.faux.state.callCount).toBe(2);
 	}, 20_000);
 
@@ -447,7 +471,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("build the parser");
 
 		// then
-		expect(owedContents(harness)).toEqual([]);
+		expect(await owedContents(harness)).toEqual([]);
 		expect(harness.faux.state.callCount).toBe(3);
 	}, 20_000);
 
@@ -465,7 +489,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("build the parser");
 
 		// then
-		expect(owedContents(harness)).toEqual([]);
+		expect(await owedContents(harness)).toEqual([]);
 		expect(events).toEqual([
 			expect.objectContaining({
 				reason: "waiting",
@@ -475,14 +499,16 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		]);
 	}, 20_000);
 
-	it("prefixes the second reminder, then notifies once instead of a third", async () => {
+	it("reminds once, then notifies once, however much the nudged turn closed", async () => {
 		// given
 		const { harness, notices, events } = await createBackstopHarness();
 		harness.setResponses(
 			openTodoThen(
 				fauxAssistantMessage("Parser plan is ready."),
-				fauxAssistantMessage("Still planning the parser."),
-				fauxAssistantMessage("Plan unchanged."),
+				fauxAssistantMessage([fauxToolCall("todo", { op: "done", task: "Write the parser" })], {
+					stopReason: "toolUse",
+				}),
+				fauxAssistantMessage("Parser written."),
 			),
 		);
 
@@ -490,60 +516,30 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("build the parser");
 
 		// then
-		expect(owedContents(harness)).toEqual([
-			buildTodoOwedReminder(ANCHORS, false),
-			buildTodoOwedReminder(ANCHORS, true),
-		]);
+		expect(await owedContents(harness)).toEqual([buildTodoOwedReminder(ANCHORS)]);
 		expect(harness.faux.state.callCount).toBe(4);
-		expect(notices.map((notice) => notice.type)).toEqual(["warning"]);
-		expect(notices[0]?.message).toBe(buildTodoOwedStopNotice(2, "Write the parser (Build)", TODO_OWED_CHAIN_LIMIT));
-		expect(events.map((event) => [event.reason, event.chainCount, event.openTasks, event.now])).toEqual([
-			["delivered", 1, 2, "Write the parser (Build)"],
-			["delivered", 2, 2, "Write the parser (Build)"],
-			["capped", 2, 2, "Write the parser (Build)"],
+		expect(notices).toEqual([{ type: "warning", message: buildTodoOwedStopNotice(1, "Wire the parser (Build)") }]);
+		expect(events.map((event) => [event.reason, event.chainCount, event.openTasks])).toEqual([
+			["delivered", 1, 2],
+			["capped", 1, 1],
 		]);
 	}, 20_000);
 
-	it("restarts the count after a nudged turn closes a task, so an agent making progress is continued again (#10026)", async () => {
-		// given - three open tasks; each nudged turn closes one, then the agent stops again.
+	it("costs a question about open work one request, and leaves no notice", async () => {
+		// given
 		const { harness, notices, events } = await createBackstopHarness();
-		harness.setResponses([
-			fauxAssistantMessage(
-				[
-					fauxToolCall("todo", {
-						op: "init",
-						list: [{ phase: "Build", items: ["Write the parser", "Wire the parser", "Test the parser"] }],
-					}),
-				],
-				{ stopReason: "toolUse" },
-			),
-			fauxAssistantMessage("Parser plan is ready."),
-			fauxAssistantMessage([fauxToolCall("todo", { op: "done", task: "Write the parser" })], {
-				stopReason: "toolUse",
-			}),
-			fauxAssistantMessage("Parser written."),
-			fauxAssistantMessage([fauxToolCall("todo", { op: "done", task: "Wire the parser" })], {
-				stopReason: "toolUse",
-			}),
-			fauxAssistantMessage("Parser wired."),
-			fauxAssistantMessage("Still on the tests."),
-			fauxAssistantMessage("Tests unchanged."),
-		]);
+		harness.setResponses(openTodoThen(fauxAssistantMessage("Which grammar should it take?")));
+		await harness.session.prompt("build the parser");
+		harness.setResponses([fauxAssistantMessage("It is planned, and nothing is written yet.")]);
+		const before = harness.faux.state.callCount;
 
 		// when
-		await harness.session.prompt("build the parser");
+		await harness.session.prompt("how far is it?");
 
-		// then - every stop after progress gets a fresh continuation; only the final stall notifies.
-		expect(events.map((event) => [event.reason, event.chainCount, event.openTasks])).toEqual([
-			["delivered", 1, 3],
-			["delivered", 1, 2],
-			["delivered", 1, 1],
-			["delivered", 2, 1],
-			["capped", 2, 1],
-		]);
-		expect(notices.map((notice) => notice.message)).toEqual([
-			buildTodoOwedStopNotice(1, "Test the parser (Build)", TODO_OWED_CHAIN_LIMIT),
-		]);
+		// then
+		expect(harness.faux.state.callCount).toBe(before + 1);
+		expect(await owedContents(harness)).toEqual([]);
+		expect([notices, events]).toEqual([[], []]);
 	}, 20_000);
 
 	it("stays silent through the real session while a wake source is live (#10026)", async () => {
@@ -558,7 +554,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		// then: no nudge or notice; #3163 reports the quiet wait as a "waiting" event.
 		expect(events).toEqual([expect.objectContaining({ reason: "waiting", sources: ["senpi-task"] })]);
 		expect(notices).toEqual([]);
-		expect(owedContents(harness)).toEqual([]);
+		expect(await owedContents(harness)).toEqual([]);
 	}, 20_000);
 
 	it("starts a new chain after a new user message", async () => {
@@ -567,9 +563,10 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		harness.setResponses(
 			openTodoThen(
 				fauxAssistantMessage("Parser plan is ready."),
-				fauxAssistantMessage("Still planning the parser."),
-				fauxAssistantMessage("Plan unchanged."),
+				fauxAssistantMessage("I need the grammar first."),
+				fauxAssistantMessage([LOOK], { stopReason: "toolUse" }),
 				fauxAssistantMessage("Starting over."),
+				fauxAssistantMessage("I still need the grammar."),
 			),
 		);
 		await harness.session.prompt("build the parser");
@@ -578,12 +575,8 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("keep going");
 
 		// then
-		expect(owedContents(harness)).toEqual([
-			buildTodoOwedReminder(ANCHORS, false),
-			buildTodoOwedReminder(ANCHORS, true),
-			buildTodoOwedReminder(ANCHORS, false),
-		]);
-		expect(notices).toHaveLength(1);
+		expect(await owedContents(harness)).toEqual([buildTodoOwedReminder(ANCHORS), buildTodoOwedReminder(ANCHORS)]);
+		expect(notices).toEqual([]);
 	}, 20_000);
 
 	it("stays silent when todo.turnEndBackstop is false", async () => {
@@ -595,7 +588,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("build the parser");
 
 		// then
-		expect(owedContents(harness)).toEqual([]);
+		expect(await owedContents(harness)).toEqual([]);
 		expect(harness.faux.state.callCount).toBe(2);
 	}, 20_000);
 
@@ -608,7 +601,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 		await harness.session.prompt("build the parser");
 
 		// then
-		expect(owedContents(harness)).toEqual([]);
+		expect(await owedContents(harness)).toEqual([]);
 		expect(events).toEqual([]);
 	}, 20_000);
 
@@ -623,7 +616,7 @@ describe("todo-owed backstop through the real AgentSession", () => {
 			await harness.session.prompt("build the parser");
 
 			// then
-			expect(owedContents(harness)).toEqual([]);
+			expect(await owedContents(harness)).toEqual([]);
 			expect(harness.faux.state.callCount).toBe(2);
 		},
 		20_000,
@@ -651,6 +644,7 @@ function withHeader(parentSession: string): ExtensionContext {
 	return {
 		...predicateCtxBase(),
 		sessionManager: { getHeader: () => ({ parentSession }) },
+		isProjectTrusted: () => true,
 	} as unknown as ExtensionContext;
 }
 

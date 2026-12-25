@@ -108,11 +108,12 @@ export function renderEditorLine(input: EditorLineRenderInput): EditorLineRender
 			)
 		: [];
 	const cursorInText = cursor !== undefined && cursor.pos < text.length;
-	// Laid out with the hardware cursor too: without a cut point at the cursor its marker is never emitted. The
-	// renderer strips the block when it shows the hardware cursor.
+	// The cursor grapheme is always its own fragment: the marker is emitted only at a fragment start,
+	// and a hardware cursor needs it there even when no fake cursor is drawn.
 	const cursorGlyph = cursorInText
 		? { start: cursor.pos, end: cursor.pos + input.firstGrapheme(text.slice(cursor.pos)).length }
 		: undefined;
+	const drawFakeCursorGlyph = cursorInText && cursor.drawFakeCursor;
 	const points = cutPoints(text.length, [...mentions, ...clampMentions(keywords, text.length)], cursorGlyph);
 
 	let out = "";
@@ -121,7 +122,7 @@ export function renderEditorLine(input: EditorLineRenderInput): EditorLineRender
 		const to = points[index + 1] ?? from;
 		if (cursorInText && from === cursor.pos) out += cursor.marker;
 		const segment = text.slice(from, to);
-		if (cursorGlyph && from === cursorGlyph.start) {
+		if (drawFakeCursorGlyph && cursorGlyph && from === cursorGlyph.start) {
 			out += `\x1b[7m${segment}\x1b[0m`;
 		} else if (mentions.some((range) => from >= range.start && to <= range.end)) {
 			out += input.mentionStyle(segment);
