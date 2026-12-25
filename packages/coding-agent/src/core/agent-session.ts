@@ -290,6 +290,7 @@ import type {
 	ModelSelectSource,
 	SendMessageItem,
 	SendMessageOptions,
+	ContinuedRun,
 	SendMessageReceipt,
 	SessionHoldRecord,
 	ToolChildJob,
@@ -5252,6 +5253,22 @@ export class AgentSession {
 	/** Whether the session has no active agent run, retry, or queued continuation. */
 	get isIdle(): boolean {
 		return !this._isAgentRunActive;
+	}
+
+	/**
+	 * Goes on with a run that stopped early (aborted, failed, or cut off before a reply), with no new message. The
+	 * failed reply leaves the context, as before an automatic retry, and stays in the session file.
+	 */
+	continueRun(): ContinuedRun {
+		if (!this.isIdle) return "running";
+		const tail = this.agent.state.messages.at(-1);
+		if (tail?.role === "assistant" && (tail.stopReason === "error" || tail.stopReason === "aborted")) {
+			this.agent.state.messages = this.agent.state.messages.slice(0, -1);
+			this._incrementMessageRevision();
+		} else if (!tail || tail.role === "assistant") return "finished";
+		this._isAgentRunActive = true;
+		this._scheduleContinuationAfterCurrentEvent();
+		return "started";
 	}
 
 	/**
@@ -12443,6 +12460,7 @@ export class AgentSession {
 					void this.abort();
 				},
 				hasPendingMessages: () => this.pendingMessageCount > 0,
+				continueRun: () => this.continueRun(),
 				hasQueuedPersonInput: () => this.hasQueuedPersonInput,
 				isCompacting: () => this.isCompacting,
 				checkReloadVeto: () => this.checkReloadVeto(),

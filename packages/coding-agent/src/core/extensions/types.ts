@@ -539,6 +539,9 @@ export interface FilesystemPolicy {
 /** Composed deny-wins checker used by built-in tool executors. */
 export type FilesystemPolicyChecker = (request: Readonly<FilesystemPolicyRequest>) => Promise<FilesystemPolicyDecision>;
 
+/** What `continueRun` did: it went on, a run is active already, or the last one ended with a reply. */
+export type ContinuedRun = "started" | "running" | "finished";
+
 /**
  * Context passed to extension event handlers.
  */
@@ -631,6 +634,11 @@ export interface ExtensionContext {
 	abort(source?: "user" | "system"): void;
 	/** Whether there are queued messages waiting */
 	hasPendingMessages(): boolean;
+	/**
+	 * Goes on with a run that stopped early (aborted, failed, or cut off before a reply), with no new message. It
+	 * starts nothing while a run is active, or when the last one ended with a reply. Absent where no session is bound.
+	 */
+	readonly continueRun?: () => ContinuedRun;
 	/**
 	 * Whether a person's input is waiting in the queue (a TUI submit, an RPC client prompt/steer/follow_up, or an
 	 * answered question), decided from the entries queued now. Extension and engine sends are never a person's.
@@ -3836,6 +3844,7 @@ export interface ExtensionContextActions {
 	getSignal: () => AbortSignal | undefined;
 	abort: (source?: "user" | "system") => void;
 	hasPendingMessages: () => boolean;
+	continueRun?: () => ContinuedRun;
 	hasQueuedPersonInput?: () => boolean;
 	isCompacting: () => boolean;
 	checkReloadVeto?: () => Promise<ReloadVetoDecision>;
