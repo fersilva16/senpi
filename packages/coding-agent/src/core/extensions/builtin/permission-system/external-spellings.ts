@@ -105,10 +105,10 @@ export function decideExternalPaths(
 			if (!add(physical, resolved)) return { action: "ask", rules: [] };
 		}
 	} catch (error) {
-		// Missing tails are supported by the strict resolver; loops, hop exhaustion and
-		// unavailable metadata cannot establish the complete spelling set.
-		if (error instanceof Error && "code" in error) return { action: "ask", rules: [] };
-		throw error;
+		// Metadata the session cannot read (EACCES on a directory) leaves the spelling set incomplete. The preset and
+		// the rules then decide on the paths as written, so a deny rule still denies and full access does not ask.
+		if (!(error instanceof Error && "code" in error)) throw error;
+		for (const value of targets) spellings.set(value, value);
 	}
 	let action: Rule["action"] = "allow";
 	const rules: Rule[] = [];

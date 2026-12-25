@@ -123,15 +123,17 @@ describe("4351 resolution-chain review fold", () => {
 	it.each([
 		["loop", 2],
 		["hop-limit", 41],
-	] as const)("asks instead of allowing a %s", (kind, count) => {
+	] as const)("decides a %s on the path as written", (kind, count) => {
 		for (let index = 0; index < count; index++) {
 			const destination =
 				index + 1 === count ? (kind === "loop" ? join(root, "link0") : outside) : join(root, `link${index + 1}`);
 			symlinkSync(destination, join(root, `link${index}`), linkType);
 		}
 		const request = external(join(root, "link0", "f.txt"));
-		const service = new PermissionService([rule("*", "allow")], [rule("*", "allow")]);
-		expect(service.dispatchDecision(request.permission, request.patterns, request).action).toBe("ask");
+		const allowing = new PermissionService([rule("*", "allow")], [rule("*", "allow")]);
+		expect(allowing.dispatchDecision(request.permission, request.patterns, request).action).toBe("allow");
+		const denying = new PermissionService([rule("*", "allow"), rule(`${root}/link0/*`, "deny")], []);
+		expect(denying.dispatchDecision(request.permission, request.patterns, request).action).toBe("deny");
 	});
 
 	it.each([
