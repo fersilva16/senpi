@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import { resolveEnvironmentContext } from "../src/core/environment-context.ts";
 
 // senpi#4660: SENPI_TEST_CURRENT_DATE pins the environment context's date so a harness driving the real CLI
@@ -7,19 +7,21 @@ import { resolveEnvironmentContext } from "../src/core/environment-context.ts";
 const LATE_UTC = new Date("2026-09-24T23:59:59.000Z");
 
 describe("resolveEnvironmentContext date", () => {
-	test("unset: the UTC calendar date of now", () => {
+	const localDate = new Intl.DateTimeFormat("sv").format(LATE_UTC);
+
+	test("unset: the machine's calendar date of now", () => {
 		vi.stubEnv("SENPI_TEST_CURRENT_DATE", undefined);
 
 		expect(resolveEnvironmentContext("C:\\work\\repo", LATE_UTC)).toEqual({
 			cwd: "C:/work/repo",
-			currentDate: "2026-09-24",
+			currentDate: localDate,
 		});
 	});
 
 	test("empty counts as unset", () => {
 		vi.stubEnv("SENPI_TEST_CURRENT_DATE", "");
 
-		expect(resolveEnvironmentContext("/repo", LATE_UTC).currentDate).toBe("2026-09-24");
+		expect(resolveEnvironmentContext("/repo", LATE_UTC).currentDate).toBe(localDate);
 	});
 
 	test("set: the pinned date, whatever the clock says", () => {
@@ -42,5 +44,17 @@ describe("resolveEnvironmentContext date", () => {
 		vi.stubEnv("SENPI_TEST_CURRENT_DATE", value);
 
 		expect(() => resolveEnvironmentContext("/repo", LATE_UTC)).toThrow(/SENPI_TEST_CURRENT_DATE/);
+	});
+});
+
+describe("the host's clock", () => {
+	afterEach(() => {
+		globalThis.limiClock = undefined;
+	});
+
+	test("says the time in place of the machine's date", () => {
+		globalThis.limiClock = { now: () => "Friday 09:00" };
+
+		expect(resolveEnvironmentContext("/repo", LATE_UTC).currentDate).toBe("Friday 09:00");
 	});
 });

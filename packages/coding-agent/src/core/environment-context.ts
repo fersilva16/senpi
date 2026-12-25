@@ -24,8 +24,18 @@ export const ENVIRONMENT_CONTEXT_MESSAGE_TYPE = "environment-context";
 export interface EnvironmentContext {
 	/** Working directory with `/` separators. */
 	cwd: string;
-	/** UTC calendar date, `YYYY-MM-DD`. */
+	/** What the host's clock says, or the machine's calendar date, `YYYY-MM-DD`. */
 	currentDate: string;
+}
+
+/** A host extension sets this to say the time itself, in the zone it knows the user is in. */
+interface HostClock {
+	/** The text of `<current_date>`. */
+	now(): string;
+}
+
+declare global {
+	var limiClock: HostClock | undefined;
 }
 
 /**
@@ -47,7 +57,9 @@ function pinnedCurrentDate(): string | undefined {
 }
 
 export function resolveEnvironmentContext(cwd: string, now: Date = new Date()): EnvironmentContext {
-	return { cwd: cwd.replace(/\\/g, "/"), currentDate: pinnedCurrentDate() ?? now.toISOString().slice(0, 10) };
+	// The "sv" locale writes a date as YYYY-MM-DD.
+	const currentDate = pinnedCurrentDate() ?? globalThis.limiClock?.now() ?? new Intl.DateTimeFormat("sv").format(now);
+	return { cwd: cwd.replace(/\\/g, "/"), currentDate };
 }
 
 export function formatEnvironmentContext(context: EnvironmentContext): string {
