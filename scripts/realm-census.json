@@ -7719,6 +7719,10 @@
 			"class": "constant",
 			"reason": "lookup data literal; never written after load"
 		},
+		"packages/coding-agent/src/extensions/socket.ts#SOCKET_LIMITS": {
+			"class": "constant",
+			"reason": "lookup data literal; never written after load"
+		},
 		"packages/coding-agent/src/inspector-policy.ts#RECOVER_INSPECTOR_VM_IMPORT": {
 			"class": "constant",
 			"reason": "value computed or aliased at load; never written after load"

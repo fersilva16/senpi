@@ -6,7 +6,13 @@ import { join } from "node:path";
 import { fauxAssistantMessage, fauxToolCall } from "@earendil-works/pi-ai";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { makeTempDir } from "../../../../scripts/vitest-temp.ts";
-import type { ExtensionAPI } from "../../src/core/extensions/types.ts";
+import type {
+	ContextEvent,
+	ExtensionAPI,
+	InputEvent,
+	SessionBeforeCompactEvent,
+	SessionStartEvent,
+} from "../../src/core/extensions/types.ts";
 import socketExtension, { SOCKET_LIMITS, SOCKET_PROTOCOL } from "../../src/extensions/socket.ts";
 import { waitForSessionName } from "../agent-session-auto-title-helpers.ts";
 import {
@@ -18,8 +24,20 @@ import {
 	type Harness,
 } from "./harness.ts";
 
-type Line = Record<string, any>;
-type Call = (on: string, path: string[], args?: unknown[], within?: number) => Promise<any>;
+/** What senpi asks or tells the program. A case names the lines that its registration brings. */
+type EventLine<E> = { type: "event"; id?: number; name: string; event: E };
+type ToolLine = { type: "tool"; id: number; name: string; params: { text: string } };
+type CommandLine = { type: "command"; id: number; name: string; args: string };
+type CancelLine = { type: "cancel"; id: number };
+type EndLine = { type: "signal"; name: string } | { type: "exit"; code: number };
+type Asked = EventLine<unknown> | ToolLine | CommandLine | CancelLine | EndLine;
+/** The rest of what senpi writes: its greeting, and its answers to the program's calls. */
+type Line =
+	| { type: "hello"; protocol: number }
+	| { type: "result"; id: number; value?: unknown }
+	| { type: "error"; id: number; message: string }
+	| Asked;
+type Call = (on: string, path: string[], args?: unknown[], within?: number) => Promise<unknown>;
 type Program = { path: string; server: Server; connections: Socket[]; stop(): Promise<void> };
 
 const harnesses: Harness[] = [];
@@ -33,16 +51,16 @@ afterEach(async () => {
 const NEVER = () => new Promise<never>(() => {});
 
 /** Listens on a socket, registers `register` for each session (or never, for null), and answers with `answer`. */
-async function program(
-	register: Line | null,
-	answer: (line: Line, call: Call, socket: Socket) => unknown = () => undefined,
+async function program<L extends Asked>(
+	register: Record<string, unknown> | null,
+	answer: (line: L, call: Call, socket: Socket) => unknown = () => undefined,
 	path = join(makeTempDir(join(tmpdir(), "ext-")), "s"),
 ): Promise<Program> {
 	const connections: Socket[] = [];
 	const server = createServer((socket) => {
 		connections.push(socket);
 		const calls = new Map<number, { resolve(value: unknown): void; reject(error: Error): void }>();
-		const send = (line: Line) => socket.writable && socket.write(`${JSON.stringify(line)}\n`);
+		const send = (line: Record<string, unknown>) => socket.writable && socket.write(`${JSON.stringify(line)}\n`);
 		let last = 0;
 		const call: Call = (on, keys, args, within) =>
 			new Promise((resolve, reject) => {
@@ -53,11 +71,12 @@ async function program(
 			if (line.type === "hello") return register && send({ type: "register", protocol: line.protocol, ...register });
 			if (line.type === "result") return calls.get(line.id)?.resolve(line.value);
 			if (line.type === "error") return calls.get(line.id)?.reject(new Error(line.message));
+			const id = "id" in line ? line.id : undefined;
 			Promise.resolve()
-				.then(() => answer(line, call, socket))
+				.then(() => answer(line as L, call, socket))
 				.then(
-					(value) => line.id !== undefined && send({ type: "result", id: line.id, value }),
-					(error: Error) => line.id !== undefined && send({ type: "error", id: line.id, message: error.message }),
+					(value) => id !== undefined && send({ type: "result", id, value }),
+					(error: Error) => id !== undefined && send({ type: "error", id, message: error.message }),
 				);
 		};
 		let buffer = "";
@@ -113,11 +132,11 @@ describe("socket extension", () => {
 	});
 
 	it("runs a tool of the program, which reads the session while it runs", async () => {
-		await program({ tools: [echo] }, async (line, call, socket) => {
+		await program({ tools: [echo] }, async (line: ToolLine, call, socket) => {
 			const half = { content: [{ type: "text", text: "half" }], details: {} };
 			socket.write(`${JSON.stringify({ type: "update", id: line.id, value: half })}\n`);
 			const id = await call("ctx", ["sessionManager", "getSessionId"], [], line.id);
-			return { content: [{ type: "text", text: line.params.text + " in " + id }], details: {} };
+			return { content: [{ type: "text", text: `${line.params.text} in ${id}` }], details: {} };
 		});
 		const harness = await harnessOf();
 		harness.setResponses([
@@ -137,7 +156,7 @@ describe("socket extension", () => {
 	});
 
 	it("tells the program that its running tool call is cancelled", async () => {
-		await program({ tools: [echo] }, async (line, call) => {
+		await program({ tools: [echo] }, async (line: ToolLine | CancelLine, call) => {
 			if (line.type === "cancel") return call("pi", ["setSessionName"], ["cancelled"]);
 			await call("ctx", ["abort"], [], line.id);
 			return NEVER();
@@ -178,10 +197,10 @@ describe("socket extension", () => {
 					{ name: "context", answer: true },
 				],
 			},
-			async (line) => {
-				if (line.name === "input") return { action: "transform", text: line.event.text + "!" };
+			async ({ event }: EventLine<InputEvent | ContextEvent>) => {
+				if (event.type === "input") return { action: "transform", text: `${event.text}!` };
 				return {
-					messages: line.event.messages.map((m: Line) =>
+					messages: event.messages.map((m) =>
 						m.role === "user" ? { ...m, content: [{ type: "text", text: "seen" }] } : m,
 					),
 				};
@@ -211,8 +230,8 @@ describe("socket extension", () => {
 					{ name: "input", as: "second", answer: true },
 				],
 			},
-			async (line) => {
-				return { action: "transform", text: line.event.text + " " + line.name };
+			async (line: EventLine<InputEvent>) => {
+				return { action: "transform", text: `${line.event.text} ${line.name}` };
 			},
 		);
 		const harness = await harnessOf();
@@ -224,7 +243,8 @@ describe("socket extension", () => {
 	});
 
 	it("takes a compaction from the program", async () => {
-		await program({ events: [{ name: "session_before_compact", answer: true }] }, async (line) => {
+		const events = [{ name: "session_before_compact", answer: true }];
+		await program({ events }, async (line: EventLine<SessionBeforeCompactEvent>) => {
 			const { firstKeptEntryId, tokensBefore } = line.event.preparation;
 			return { compaction: { summary: "the program's summary", firstKeptEntryId, tokensBefore } };
 		});
@@ -239,9 +259,12 @@ describe("socket extension", () => {
 	});
 
 	it("runs a command, which calls the extension API", async () => {
-		await program({ commands: [{ name: "name", description: "Names the session" }] }, async (line, call) => {
-			await call("pi", ["setSessionName"], [line.args]);
-		});
+		await program(
+			{ commands: [{ name: "name", description: "Names the session" }] },
+			async (line: CommandLine, call) => {
+				await call("pi", ["setSessionName"], [line.args]);
+			},
+		);
 		const harness = await harnessOf();
 
 		await harness.session.prompt("/name Block selection");
@@ -263,8 +286,8 @@ describe("socket extension", () => {
 	it("says how the process ends while the session lasts, and leaves no listener behind", async () => {
 		const names = ["SIGTERM", "SIGHUP", "exit"];
 		const before = names.map((name) => process.listeners(name as "exit"));
-		const heard: Line[] = [];
-		await program({ ending: true }, (line) => void heard.push(line));
+		const heard: EndLine[] = [];
+		await program({ ending: true }, (line: EndLine) => void heard.push(line));
 		const harness = await harnessOf();
 		const added = names.map((name, i) => process.listeners(name as "exit").filter((l) => !before[i]?.includes(l)));
 		for (const [i, listeners] of added.entries()) for (const listener of listeners) listener(i);
@@ -308,7 +331,7 @@ describe("socket extension", () => {
 
 		it("hangs in an event: one bounded wait and one notice, however many events follow", async () => {
 			const seen: string[] = [];
-			await program(answeredInput, (line) => {
+			await program(answeredInput, (line: EventLine<InputEvent>) => {
 				seen.push(line.event.text);
 				return NEVER();
 			});
@@ -345,7 +368,7 @@ describe("socket extension", () => {
 
 		it("drops a late answer, and waits for answers again once the program caught up", async () => {
 			const release: (() => void)[] = [];
-			await program(answeredInput, (line) => {
+			await program(answeredInput, (line: EventLine<InputEvent>) => {
 				const answer = { action: "transform", text: `${line.event.text}!` };
 				if (line.event.text !== "slow") return answer;
 				return new Promise((resolve) => release.push(() => resolve(answer)));
@@ -365,7 +388,7 @@ describe("socket extension", () => {
 		});
 
 		it("lets an event ask for a longer wait", async () => {
-			const answer = async (line: Line, call: Call) => {
+			const answer = async (line: EventLine<InputEvent>, call: Call) => {
 				for (let i = 0; i < 200; i++) await call("pi", ["cwd"]);
 				return { action: "transform", text: `${line.event.text}!` };
 			};
@@ -382,9 +405,9 @@ describe("socket extension", () => {
 			const run = (tag: string, path?: string) =>
 				program(
 					{ events },
-					(line) => {
-						heard.push(`${tag} ${line.name}`);
-						return line.name === "input" ? { action: "transform", text: `${line.event.text} ${tag}` } : undefined;
+					({ name, event }: EventLine<SessionStartEvent | InputEvent>) => {
+						heard.push(`${tag} ${name}`);
+						return event.type === "input" ? { action: "transform", text: `${event.text} ${tag}` } : undefined;
 					},
 					path,
 				);

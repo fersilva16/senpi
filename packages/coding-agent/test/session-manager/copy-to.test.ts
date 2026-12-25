@@ -1,3 +1,4 @@
+import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -31,10 +32,12 @@ describe("SessionManager.copyTo", () => {
 		const session = SessionManager.create(from);
 		expect(session.copyTo(to)).toBeUndefined();
 		say(session, "one");
-		const file = session.getSessionFile()!;
+		const file = session.getSessionFile();
+		assert(file);
 		const before = readFileSync(file, "utf8");
 
-		const copy = session.copyTo(to, { parent: false })!;
+		const copy = session.copyTo(to, { parent: false });
+		assert(copy);
 
 		const [header] = lines(copy);
 		expect(header.cwd).toBe(to);
@@ -50,9 +53,13 @@ describe("SessionManager.copyTo", () => {
 		const session = SessionManager.create(cwd, dir);
 		say(session, "one");
 		const second = say(session, "two");
-		const file = session.getSessionFile()!;
+		const file = session.getSessionFile();
+		assert(file);
 
-		const copy = session.copyTo(cwd, { leafId: session.getEntry(second)!.parentId! })!;
+		const leafId = session.getEntry(second)?.parentId;
+		assert(leafId);
+		const copy = session.copyTo(cwd, { leafId });
+		assert(copy);
 
 		expect(texts(copy)).toEqual(["one", "re: one"]);
 		expect(lines(copy)[0]).toMatchObject({ cwd, parentSession: file });
