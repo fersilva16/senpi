@@ -53,6 +53,18 @@ describe("jsonSchemaToZodShape", () => {
 		expect(shape.summary).toHaveProperty("description", "One line describing the work in progress.");
 	});
 
+	it("requires a summary that the schema leaves optional", () => {
+		const object = z.object(
+			jsonSchemaToZodShape({
+				type: "object",
+				properties: { summary: { type: "string" }, code: { type: "string" } },
+			}),
+		);
+
+		expect(object.safeParse({ code: "1" }).success).toBe(false);
+		expect(object.safeParse({ summary: "Runs the check" }).success).toBe(true);
+	});
+
 	it("produces an empty shape for missing properties", () => {
 		expect(jsonSchemaToZodShape(undefined)).toEqual({});
 		expect(jsonSchemaToZodShape({ type: "object" })).toEqual({});

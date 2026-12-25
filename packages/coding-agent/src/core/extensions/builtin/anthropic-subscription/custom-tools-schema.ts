@@ -82,7 +82,8 @@ export function jsonSchemaToZodShape(schema: unknown): ZodRawShape {
 	const shape: Record<string, ZodTypeAny> = {};
 	for (const [key, value] of Object.entries(properties)) {
 		const converted = schemaToZod(value);
-		shape[key] = required.has(key) ? converted : converted.optional();
+		// The model calls eval without a summary unless the schema requires one, and the run then fails.
+		shape[key] = required.has(key) || key === "summary" ? converted : converted.optional();
 	}
 	return shape;
 }
