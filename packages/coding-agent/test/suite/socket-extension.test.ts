@@ -269,6 +269,54 @@ describe("socket extension", () => {
 		]);
 	});
 
+	it("sends only the events whose fields have the values the program asked for", async () => {
+		const heard: unknown[] = [];
+		const events = [
+			{ name: "tool_call", answer: true, fields: ["input.text"], when: { toolName: ["echo", "other"] } },
+		];
+		await program(
+			{ events, tools: [echo, { ...echo, name: "quiet" }] },
+			async (line: EventLine<unknown> | ToolLine) => {
+				if (line.type === "tool") return { content: [{ type: "text", text: "ran" }], details: {} };
+				heard.push(line.event);
+				return { block: true, reason: "not now" };
+			},
+		);
+		const harness = await harnessOf();
+		harness.setResponses([
+			fauxAssistantMessage([fauxToolCall("echo", { text: "a" }), fauxToolCall("quiet", { text: "b" })], {
+				stopReason: "toolUse",
+			}),
+			fauxAssistantMessage("done"),
+		]);
+
+		await harness.session.prompt("go");
+
+		expect(heard).toEqual([{ input: { text: "a" } }]);
+		expect(getToolResult(harness, "echo")).toMatchObject({ isError: true, content: [{ text: "not now" }] });
+		expect(getToolResult(harness, "quiet").content).toEqual([{ type: "text", text: "ran" }]);
+	});
+
+	it("appends the program's text to the event's own", async () => {
+		const note = (as: string) => ({ name: "before_agent_start", as, answer: true, fields: [] });
+		await program({ events: [note("one"), note("two")] }, async (line: EventLine<unknown>) => {
+			expect(line.event).toEqual({});
+			return { append: { systemPrompt: `\n\n${line.name}` } };
+		});
+		const harness = await harnessOf();
+		const prompts: string[] = [];
+		harness.setResponses([
+			() => {
+				prompts.push(harness.session.agent.state.systemPrompt);
+				return fauxAssistantMessage("done");
+			},
+		]);
+
+		await harness.session.prompt("hello");
+
+		expect(prompts).toEqual([expect.stringMatching(/.\n\none\n\ntwo$/s)]);
+	});
+
 	it("takes a compaction from the program", async () => {
 		const events = [{ name: "session_before_compact", answer: true }];
 		await program({ events }, async (line: EventLine<SessionBeforeCompactEvent>) => {
@@ -438,6 +486,49 @@ describe("socket extension", () => {
 
 			expect(await hello(harness)).toEqual(["hello!", "done"]);
 			expect(harness.notices).toEqual([]);
+		});
+
+		it("leaves a standing answer for while it is late or away, until it sets another", async () => {
+			const events = [{ name: "input", answer: true }];
+			const stand = (socket: Socket, text?: string) => {
+				const value = text && { action: "transform", append: { text: ` ${text}` } };
+				socket.write(`${JSON.stringify({ type: "stand", name: "input", value })}\n`);
+			};
+			const first = await program({ events }, (line: EventLine<InputEvent>, _call, socket) => {
+				if (line.event.text === "late") return NEVER();
+				stand(socket, "stood");
+				return { action: "transform", append: { text: " answered" } };
+			});
+			const harness = await harnessOf({ eventMs: 30 });
+			const said = async (text: string) => {
+				harness.setResponses([fauxAssistantMessage("done")]);
+				await harness.session.prompt(text);
+				return getUserTexts(harness).at(-1);
+			};
+
+			expect(await said("one")).toBe("one answered");
+			expect(await said("late")).toBe("late stood");
+			expect(await said("behind")).toBe("behind stood");
+			await first.stop();
+			expect(await said("away")).toBe("away stood");
+
+			let heard = 0;
+			const second = await program(
+				{ events },
+				(_line, _call, socket) => {
+					heard++;
+					stand(socket);
+					return undefined;
+				},
+				first.path,
+			);
+			await vi.waitUntil(async () => {
+				await said("back");
+				return heard > 0;
+			});
+			expect(getUserTexts(harness).at(-1)).toBe("back");
+			await second.stop();
+			expect(await said("gone")).toBe("gone");
 		});
 
 		it("restarts: it registers anew once, and hears of the session's start again", async () => {

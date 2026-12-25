@@ -10,7 +10,8 @@
  * A session never depends on the program. The load and every answered event wait for a bounded time. When one
  * answer is overdue, events stop waiting until the program has caught up, so a program that hangs costs one
  * wait. When the connection ends, senpi connects again; the program then registers anew and hears of
- * `session_start` again, so it can restart under live sessions.
+ * `session_start` again, so it can restart under live sessions. What must hold meanwhile, such as a part of the
+ * system prompt, the program leaves here as a standing answer (`stand`).
  */
 import { connect, type Socket } from "node:net";
 import type { ExtensionAPI, ExtensionContext, RegisteredCommand, ToolDefinition } from "../core/extensions/types.ts";
@@ -59,9 +60,21 @@ type Register = {
 	/**
 	 * One handler each, which run in this order. An event's line carries `as`, or `name` without it. With `answer`,
 	 * senpi waits for the program's result, for `limitMs` at most, and uses it as the handler's. With `fields`, the
-	 * line carries only those of the event, each a path such as `message.usage`, so a long message stays here.
+	 * line carries only those of the event, each a path such as `message.usage`, so a long message stays here. With
+	 * `when`, only the events whose fields have one of these values reach the program.
+	 *
+	 * An answer may `append` to texts of the event: `{ append: { systemPrompt: "..." } }` answers with the event's own
+	 * `systemPrompt` and that text after it.
 	 */
-	events?: { name: string; as?: string; answer?: boolean; limitMs?: number; fields?: string[]; options?: Json }[];
+	events?: {
+		name: string;
+		as?: string;
+		answer?: boolean;
+		limitMs?: number;
+		fields?: string[];
+		when?: Record<string, unknown[]>;
+		options?: Json;
+	}[];
 	channels?: string[];
 	tools?: (Json & { name: string })[];
 	commands?: (Json & { name: string; completes?: boolean })[];
@@ -81,6 +94,11 @@ type FromProgram =
 	 * picks the context of a request that still waits.
 	 */
 	| { type: "call"; id: number; on: "pi" | "ctx" | "env"; path: string[]; args?: unknown[]; within?: number }
+	/**
+	 * What the answered event `name` takes whenever the program gives no answer in time, because it is away or late.
+	 * It lasts until the program sets another, or none, also after a restart.
+	 */
+	| { type: "stand"; name: string; value?: unknown }
 	/** A partial result of the tool call `id`. */
 	| { type: "update"; id: number; value: unknown }
 	| Answer;
@@ -121,6 +139,14 @@ function pick(from: unknown, paths: string[]): Json {
 	return picked;
 }
 
+/** The answer to `event`, with each text it appends put after the event's own. */
+function appended(answer: unknown, event: Json): unknown {
+	const { append, ...result } = (answer ?? {}) as Json & { append?: Record<string, string> };
+	if (!append) return answer;
+	for (const [key, text] of Object.entries(append)) result[key] = `${event[key]}${text}`;
+	return result;
+}
+
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_LIMITS): Promise<void> {
@@ -136,6 +162,7 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 	let retryMs = limits.retryMs;
 	let away: ReturnType<typeof setTimeout> | undefined;
 	let unsaid: string | undefined;
+	const standing = new Map<string, unknown>();
 	/** Undoes the handlers of the last registration. */
 	let undo: (() => void)[] = [];
 
@@ -160,12 +187,12 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 	const ask = (
 		line: (id: number) => ToProgram,
 		ctx: ExtensionContext | undefined,
-		options: { signal?: AbortSignal; update?: Waiting["update"]; limitMs?: number } = {},
+		options: { signal?: AbortSignal; update?: Waiting["update"]; limitMs?: number; late?: unknown } = {},
 	): Promise<unknown> => {
 		const to = link;
 		if (!to) return Promise.reject(new Error(`nothing answers on ${path}`));
 		const id = ++lastId;
-		const { signal, update, limitMs } = options;
+		const { signal, update, limitMs, late } = options;
 		const cancel = () => send(to, { type: "cancel", id });
 		let limit: ReturnType<typeof setTimeout> | undefined;
 		return new Promise<unknown>((resolve, reject) => {
@@ -175,7 +202,7 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 			if (limitMs !== undefined)
 				limit = setTimeout(() => {
 					to.overdue.add(id);
-					resolve(undefined);
+					resolve(late);
 					say(`The extension on ${path} did not answer within ${limitMs} ms. The session goes on without it.`);
 				}, limitMs);
 			if (signal?.aborted) cancel();
@@ -205,25 +232,36 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 	};
 
 	const handle = async (
-		{ name: on, as: name = on, answer, limitMs = limits.eventMs, fields }: NonNullable<Register["events"]>[number],
-		whole: unknown,
+		{
+			name: on,
+			as: name = on,
+			answer,
+			limitMs = limits.eventMs,
+			fields,
+			when,
+		}: NonNullable<Register["events"]>[number],
+		whole: Json,
 		ctx: ExtensionContext,
 	) => {
 		latest = ctx;
+		if (when && !Object.entries(when).every(([key, values]) => values.includes(whole[key]))) return;
 		const to = link;
-		if (!to) return;
 		const event = fields ? pick(whole, fields) : whole;
-		if (!answer) return send(to, { type: "event", name, event });
+		if (!answer) return to && send(to, { type: "event", name, event });
+		const late = standing.get(name);
+		if (!to) return appended(late, whole);
 		if (to.overdue.size > 0) {
 			const id = ++lastId;
 			to.overdue.add(id);
-			return send(to, { type: "event", id, name, event });
+			send(to, { type: "event", id, name, event });
+			return appended(late, whole);
 		}
 		try {
-			return await ask((id) => ({ type: "event", id, name, event }), ctx, { limitMs });
+			return appended(await ask((id) => ({ type: "event", id, name, event }), ctx, { limitMs, late }), whole);
 		} catch (error) {
-			// A program that went away answers no event: the session goes on without it.
 			if (link === to) throw error;
+			// A program that went away answers no event: the session goes on without it.
+			return appended(late, whole);
 		}
 	};
 
@@ -233,7 +271,7 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 		for (const [name, value] of Object.entries(what.env ?? {})) setVariable(name, value);
 		const on = pi.on as (name: string, handler: unknown, options?: Json) => () => void;
 		for (const wanted of what.events ?? []) {
-			const handler = (event: unknown, ctx: ExtensionContext) => handle(wanted, event, ctx);
+			const handler = (event: Json, ctx: ExtensionContext) => handle(wanted, event, ctx);
 			undo.push(on(wanted.name, handler, wanted.options));
 		}
 		for (const name of what.channels ?? [])
@@ -313,6 +351,10 @@ export default async function socketExtension(pi: ExtensionAPI, limits = SOCKET_
 						return void call(to, line)
 							.then((value) => send(to, { type: "result", id: line.id, value }))
 							.catch((error: unknown) => send(to, { type: "error", id: line.id, message: messageOf(error) }));
+					case "stand":
+						return void (line.value === undefined
+							? standing.delete(line.name)
+							: standing.set(line.name, line.value));
 					case "update":
 						return to.waiting.get(line.id)?.update?.(line.value as never);
 					case "result":
