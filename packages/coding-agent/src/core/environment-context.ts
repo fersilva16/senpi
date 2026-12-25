@@ -32,6 +32,8 @@ export interface EnvironmentContext {
 interface HostClock {
 	/** The text of `<current_date>`. */
 	now(): string;
+	/** Whether the text the session was last told still holds. */
+	same(told: string, now: string): boolean;
 }
 
 declare global {
@@ -115,7 +117,12 @@ export function environmentContextMessageIfChanged(
 	current: EnvironmentContext,
 ): CustomMessage<EnvironmentContext> | undefined {
 	const latest = latestEnvironmentContext(messages);
-	if (latest?.cwd === current.cwd && latest.currentDate === current.currentDate) return undefined;
+	if (
+		latest?.cwd === current.cwd &&
+		(latest.currentDate === current.currentDate ||
+			globalThis.limiClock?.same(latest.currentDate, current.currentDate))
+	)
+		return undefined;
 	return createEnvironmentContextMessage(current);
 }
 

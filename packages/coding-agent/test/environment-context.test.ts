@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test, vi } from "vitest";
-import { resolveEnvironmentContext } from "../src/core/environment-context.ts";
+import {
+	createEnvironmentContextMessage,
+	environmentContextMessageIfChanged,
+	resolveEnvironmentContext,
+} from "../src/core/environment-context.ts";
 
 // senpi#4660: SENPI_TEST_CURRENT_DATE pins the environment context's date so a harness driving the real CLI
 // gets the same prompt bytes on every day; unset keeps the date from the clock.
@@ -53,8 +57,17 @@ describe("the host's clock", () => {
 	});
 
 	test("says the time in place of the machine's date", () => {
-		globalThis.limiClock = { now: () => "Friday 09:00" };
+		globalThis.limiClock = { now: () => "Friday 09:00", same: () => false };
 
 		expect(resolveEnvironmentContext("/repo", LATE_UTC).currentDate).toBe("Friday 09:00");
+	});
+
+	test("decides whether what the session was last told still holds", () => {
+		const told = [createEnvironmentContextMessage({ cwd: "/repo", currentDate: "Friday 09:00" })];
+		globalThis.limiClock = { now: () => "", same: (_told, now) => now === "Friday 09:30" };
+
+		expect(environmentContextMessageIfChanged(told, { cwd: "/repo", currentDate: "Friday 09:30" })).toBeUndefined();
+		expect(environmentContextMessageIfChanged(told, { cwd: "/repo", currentDate: "Friday 11:00" })).toBeDefined();
+		expect(environmentContextMessageIfChanged(told, { cwd: "/other", currentDate: "Friday 09:30" })).toBeDefined();
 	});
 });
