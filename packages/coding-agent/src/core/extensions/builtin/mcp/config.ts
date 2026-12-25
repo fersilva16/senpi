@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import type { TLocalizedValidationError } from "typebox/error";
 import { CONFIG_DIR_NAME, getAgentDir } from "../../../../config.ts";
 import { McpConfigValidationError } from "./config-error.ts";
@@ -40,6 +40,8 @@ export function loadMcpConfig(options: LoadMcpConfigOptions): ResolvedMcpConfig 
 	const projectPath = join(options.cwd, CONFIG_DIR_NAME, "mcp.json");
 	const claudePath = join(options.cwd, ".mcp.json");
 	const globalConfig = readTrustedConfig(globalPath, env);
+	// Files of whoever starts this process, such as a wrapper: trusted like the user's own, which wins over them.
+	const launcherFiles = (env.SENPI_MCP_CONFIG ?? "").split(delimiter).filter(Boolean);
 	const projectRead = readConfigJson(projectPath, options.projectTrusted);
 	const projectRaw = projectRead.raw;
 	const preliminary = mergeConfigs(
@@ -50,6 +52,12 @@ export function loadMcpConfig(options: LoadMcpConfigOptions): ResolvedMcpConfig 
 	const claudeRead = shouldImportClaude ? readConfigJson(claudePath, options.projectTrusted) : { raw: undefined };
 	const claudeRaw = claudeRead.raw;
 	const sources = [
+		...launcherFiles.map((path) => ({
+			config: readTrustedConfig(path, env),
+			path,
+			source: "launcher" as const,
+			trusted: true,
+		})),
 		{ config: globalConfig, path: globalPath, source: "global" as const, trusted: true },
 		{
 			config:

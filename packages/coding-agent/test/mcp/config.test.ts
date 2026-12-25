@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { delimiter, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
 	loadMcpConfig,
@@ -12,6 +12,31 @@ const TOKEN_DEFAULT_EXPR = "$" + "{TOKEN:-global}";
 const CLAUDE_ARG_DEFAULT_EXPR = "$" + "{CLAUDE_ARG:-from-default}";
 
 describe("mcp config", () => {
+	it("reads the files that the launcher names, under the user's own", () => {
+		const root = makeRoot();
+		const files = ["one.json", "two.json"].map((name) => join(root.cwd, name));
+		const header = { $concat: ["Bearer ", { $file: "~/key" }] };
+		writeJson(files[0]!, {
+			mcpServers: { one: { command: "one", args: [TOKEN_EXPR] }, shared: { command: "launcher" } },
+		});
+		writeJson(files[1]!, { mcpServers: { two: { url: "https://two.example/mcp", headers: { "x-key": header } } } });
+		writeJson(join(root.agentDir, "mcp.json"), { mcpServers: { shared: { command: "user" } } });
+
+		const env = { TOKEN: "from-env", SENPI_MCP_CONFIG: files.join(delimiter) };
+		const result = loadMcpConfig({ agentDir: root.agentDir, cwd: root.cwd, env, projectTrusted: false });
+
+		expect(result.servers).toMatchObject({
+			one: {
+				config: { command: "one", args: ["from-env"] },
+				source: "launcher",
+				sourcePath: files[0],
+				state: "enabled",
+			},
+			two: { config: { headers: { "x-key": header } }, source: "launcher" },
+			shared: { config: { command: "user" }, source: "global" },
+		});
+	});
+
 	it("discovers, merges, imports, interpolates, and normalizes trusted config", () => {
 		const root = makeRoot();
 		writeJson(join(root.agentDir, "mcp.json"), {
