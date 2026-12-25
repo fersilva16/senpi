@@ -61,16 +61,16 @@ describe("closing a session without a conversation leaves no file (#3263)", () =
 		expect(existsSync(file)).toBe(true);
 	});
 
-	it("keeps the file once a delivered message reached the model context", async () => {
+	it("discards a file that holds only a delivered message", async () => {
 		const { manager, file } = startedSession();
 		await manager.persistHeaderNow();
 		manager.appendCustomMessageEntry("session_control_delivery", "from outside", true, { delivery_id: "d1" });
 
-		expect(await manager.discardHeaderOnlyFile()).toBe(false);
-		expect(existsSync(file)).toBe(true);
+		expect(await manager.discardHeaderOnlyFile()).toBe(true);
+		expect(existsSync(file)).toBe(false);
 	});
 
-	it("keeps a shell command the user ran before the first prompt", async () => {
+	it("discards a file that holds only a shell command", async () => {
 		const { manager, file } = startedSession();
 		await manager.persistHeaderNow();
 		manager.appendMessage({
@@ -83,17 +83,17 @@ describe("closing a session without a conversation leaves no file (#3263)", () =
 			timestamp: Date.now(),
 		});
 
-		expect(await manager.discardHeaderOnlyFile()).toBe(false);
-		expect(existsSync(file)).toBe(true);
+		expect(await manager.discardHeaderOnlyFile()).toBe(true);
+		expect(existsSync(file)).toBe(false);
 	});
 
-	it("keeps a file whose custom entry was not marked as startup bookkeeping", async () => {
+	it("discards a file whose custom entry was not marked as startup bookkeeping", async () => {
 		const { manager, file } = startedSession();
 		await manager.persistHeaderNow();
 		manager.appendCustomEntry("senpi-memory.session-binding", { agent: "test" });
 
-		expect(await manager.discardHeaderOnlyFile()).toBe(false);
-		expect(existsSync(file)).toBe(true);
+		expect(await manager.discardHeaderOnlyFile()).toBe(true);
+		expect(existsSync(file)).toBe(false);
 	});
 
 	it("persists the startup bookkeeping mark on the entry", async () => {
@@ -109,7 +109,7 @@ describe("closing a session without a conversation leaves no file (#3263)", () =
 		]);
 	});
 
-	it("keeps the cost record of a paid prompt-cache prewarm", async () => {
+	it("discards a file that holds only the cost record of a prompt-cache prewarm", async () => {
 		const { manager, file } = startedSession();
 		await manager.persistHeaderNow();
 		manager.appendCustomEntry(PROMPT_CACHE_PREWARM_ENTRY_TYPE, {
@@ -117,26 +117,26 @@ describe("closing a session without a conversation leaves no file (#3263)", () =
 			usage: { input: 10, output: 0, cacheRead: 0, cacheWrite: 4000, totalTokens: 4010 },
 		});
 
-		expect(await manager.discardHeaderOnlyFile()).toBe(false);
-		expect(existsSync(file)).toBe(true);
+		expect(await manager.discardHeaderOnlyFile()).toBe(true);
+		expect(existsSync(file)).toBe(false);
 	});
 
-	it("keeps extension state the user created, such as a todo list", async () => {
+	it("discards a file that holds only extension state, such as a todo list", async () => {
 		const { manager, file } = startedSession();
 		await manager.persistHeaderNow();
 		manager.appendCustomEntry(TODO_STATE_ENTRY_TYPE, { schema: "v2", phases: [] });
 
-		expect(await manager.discardHeaderOnlyFile()).toBe(false);
-		expect(existsSync(file)).toBe(true);
+		expect(await manager.discardHeaderOnlyFile()).toBe(true);
+		expect(existsSync(file)).toBe(false);
 	});
 
-	it("keeps a session the user named", async () => {
+	it("discards a named session without a message", async () => {
 		const { manager, file } = startedSession();
 		await manager.persistHeaderNow();
 		manager.appendSessionInfo("planning");
 
-		expect(await manager.discardHeaderOnlyFile()).toBe(false);
-		expect(existsSync(file)).toBe(true);
+		expect(await manager.discardHeaderOnlyFile()).toBe(true);
+		expect(existsSync(file)).toBe(false);
 	});
 
 	it("never deletes a file it reopened from disk, even one holding only startup bookkeeping", async () => {

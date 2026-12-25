@@ -1166,24 +1166,8 @@ export function setSessionEntryLoaderForTesting(loader: typeof loadEntriesFromFi
 	};
 }
 
-/** Setup entries: a file this process created that holds only these is disposable (senpi#3263). */
-const SETUP_ENTRY_TYPES: ReadonlySet<FileEntry["type"]> = new Set([
-	"session",
-	"model_change",
-	"model_change_rejected",
-	"thinking_level_change",
-	"configuration_update",
-	"label",
-]);
-
 /** Engine lifecycle bookkeeping (senpi#3864): durable before any conversation, disposable without one. */
 const LIFECYCLE_ENTRY_TYPES: ReadonlySet<string> = new Set(["session-lifecycle", "work-custody", "child-lifecycle"]);
-
-/** A `custom` entry is disposable when its writer marked it as startup bookkeeping (senpi#3263) or it is lifecycle bookkeeping. */
-function isDisposableEntry(entry: FileEntry): boolean {
-	if (entry.type === "custom") return entry.startupBookkeeping === true || LIFECYCLE_ENTRY_TYPES.has(entry.customType);
-	return SETUP_ENTRY_TYPES.has(entry.type);
-}
 
 /** A user or assistant message: the first one makes a new session worth a file (#10000). */
 function isConversationEntry(entry: FileEntry): boolean {
@@ -1856,20 +1840,16 @@ export class SessionManager {
 	}
 
 	/**
-	 * Removes the session file when this process created it with persistHeaderNow() and it holds only
-	 * setup entries (header, model, thinking level, configuration, labels), `custom` entries their
-	 * writer marked `startupBookkeeping` (the startup rules scan, repository identity) and engine lifecycle
-	 * bookkeeping (senpi#3864, including a file that bookkeeping created itself), then returns to
-	 * buffering so a later entry cannot recreate a header-less file; those entries reach disk again with
-	 * the first message (senpi#3263). Any message (user, assistant, `!cmd`), delivered `custom_message`,
-	 * session name, other `custom` entry (such as a paid cache prewarm or a todo list) or usage record
-	 * keeps the file, and a file opened from disk is never deleted here.
+	 * Removes the session file when this process created it with persistHeaderNow() and it holds no user
+	 * or assistant message, then returns to buffering so a later entry cannot recreate a header-less file;
+	 * the entries reach disk again with the first message (senpi#3263). A file opened from disk is never
+	 * deleted here.
 	 */
 	async discardHeaderOnlyFile(): Promise<boolean> {
 		await this.headerWrite;
 		if (!this.persist || !this.sessionFile || !this.flushed) return false;
 		if (this.ownedHeaderFile !== this.sessionFile) return false;
-		if (!this.fileEntries.every(isDisposableEntry)) return false;
+		if (this._hasConversation()) return false;
 		await rm(this.sessionFile, { force: true });
 		this.ownedHeaderFile = undefined;
 		this.flushed = false;
